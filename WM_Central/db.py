@@ -1,5 +1,7 @@
 """Acceso a la base de datos SQLite de Central."""
 
+import hashlib
+import hmac
 import os
 import sqlite3 #DB
 import threading
@@ -48,6 +50,25 @@ def crear_tablas():
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS auditoria (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fecha TEXT,
+                    quien TEXT,
+                    ip TEXT,
+                    accion TEXT,
+                    params TEXT
+                )
+                """
+            )
+            # Migración R2: columnas nuevas en estaciones (si ya existen, no hace nada)
+            existentes = {f["name"] for f in conn.execute("PRAGMA table_info(estaciones)")}
+            for col, tipo in [("password_hash", "TEXT"), ("clave_sim", "TEXT"),
+                              ("autenticada", "INTEGER DEFAULT 0"),
+                              ("alerta_clima", "INTEGER DEFAULT 0")]:
+                if col not in existentes:
+                    conn.execute(f"ALTER TABLE estaciones ADD COLUMN {col} {tipo}")
             operarios = [
                 ("fo1", "Operario 1"),
                 ("fo2", "Operario 2"),
@@ -58,13 +79,7 @@ def crear_tablas():
                 "INSERT OR IGNORE INTO operarios(id, nombre) VALUES (?, ?)",
                 operarios,
             )
-            # Las cuatro WS de docker-compose.ws.yml vienen dadas de alta.
-            # Las demás se dan de alta desde Central (menú opción 5 o panel web).
-            conn.executemany(
-                "INSERT OR IGNORE INTO estaciones(id, ubicacion, estado) VALUES (?, ?, 'DESCONECTADA')",
-                [("WS1", "Parque Norte"), ("WS2", "Parque Sur"),
-                 ("WS3", "Parque Este"), ("WS4", "Parque Oeste")],
-            )
+            # Las WS ya no vienen sembradas: se dan de alta solo a través de Registry.
             conn.commit()
         finally:
             conn.close()
@@ -98,8 +113,9 @@ def guardar_estacion(id_estacion, ubicacion):
         conn = _connect()
         try:
             conn.execute(
-                "INSERT OR REPLACE INTO estaciones(id, ubicacion, estado) VALUES (?, ?, COALESCE((SELECT estado FROM estaciones WHERE id = ?), 'DESCONECTADA'))",
-                (id_estacion, ubicacion, id_estacion),
+                "INSERT INTO estaciones(id, ubicacion, estado) VALUES (?, ?, 'DESCONECTADA') "
+                "ON CONFLICT(id) DO UPDATE SET ubicacion = excluded.ubicacion",
+                (id_estacion, ubicacion),
             )
             conn.commit()
         finally:
@@ -113,8 +129,9 @@ def set_estado(id_estacion, estado):
         conn = _connect()
         try:
             conn.execute(
-                "INSERT OR REPLACE INTO estaciones(id, ubicacion, estado) VALUES (?, COALESCE((SELECT ubicacion FROM estaciones WHERE id = ?), ''), ?)",
-                (id_estacion, id_estacion, estado),
+                "INSERT INTO estaciones(id, ubicacion, estado) VALUES (?, '', ?) "
+                "ON CONFLICT(id) DO UPDATE SET estado = excluded.estado",
+                (id_estacion, estado),
             )
             conn.commit()
         finally:
@@ -175,6 +192,33 @@ def guardar_operario(id_operario, nombre):
             conn.commit()
         finally:
             conn.close()
+
+
+# ---------------- Registry (R2) ----------------
+
+def _hash_password(password, salt=None):
+    """Devuelve 'salt$hash' (p. ej. hashlib.pbkdf2_hmac con salt aleatorio)."""
+    pass
+
+
+def comprobar_password(password, guardado):
+    """True si password coincide con el 'salt$hash' guardado (usar hmac.compare_digest)."""
+    pass
+
+
+def registrar_ws(id_estacion, ubicacion, password):
+    """Alta (o re-alta) de una WS: INSERT ... ON CONFLICT con password_hash."""
+    pass
+
+
+def baja_ws(id_estacion):
+    """Borra la WS de estaciones. Devuelve True si existía."""
+    pass
+
+
+def get_ws(id_estacion):
+    """Devuelve la fila de la WS como dict o None si no existe."""
+    pass
 
 
 def volumen_por_ws():
