@@ -62,6 +62,19 @@ cambia su comando. **CI/CD** GitHub → AWS: `.github/workflows/deploy.yml` ejec
 | Carpeta del riego en curso del Engine | `DATOS_DIR` (por defecto `datos`; en Docker un volumen) |
 | IP pública y puertos de la nube | `.env` de la EC2: `PUBLIC_IP`, `KAFKA_PORT`, `CENTRAL_PORT`, `PANEL_PORT` |
 
+## WM_W · Oficina meteorológica (Release 2)
+
+Configura `OWM_API_KEY` en el `.env` local. Desde la raíz del repositorio, ejecuta:
+
+```powershell
+python -m WM_W.WM_W
+```
+
+El módulo consulta OpenWeather cada 4 segundos e imprime la temperatura y el estado de cada estación.
+Para probar una alerta, cambia una ciudad en `WM_W/ciudades.json` a `Yakutsk,RU`
+y comprueba la siguiente ronda. El fichero se puede editar con el módulo en marcha.
+Usa `--una-vez` para ejecutar una sola ronda o `--ciudades ruta.json` para usar otro fichero.
+
 ## Pantallas
 
 Cada módulo tiene su consola **y** su pantalla web (solo librería estándar: `common/web.py` + `ui/`).
