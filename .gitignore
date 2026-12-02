@@ -31,5 +31,8 @@ docs/*.pdf
 # Claves SSH de AWS: NUNCA al repo
 *.pem
 
+# Credenciales de las WS en Registry (las guarda el Monitor)
+credenciales_*.json
+
 # Riego en curso y FIN pendientes del Engine (WM_WS_E) cuando se ejecuta sin Docker
 datos/
