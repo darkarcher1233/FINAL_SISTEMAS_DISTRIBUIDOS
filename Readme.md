@@ -75,6 +75,29 @@ Para probar una alerta, cambia una ciudad en `WM_W/ciudades.json` a `Yakutsk,RU`
 y comprueba la siguiente ronda. El fichero se puede editar con el módulo en marcha.
 Usa `--una-vez` para ejecutar una sola ronda o `--ciudades ruta.json` para usar otro fichero.
 
+## API_Central (Release 2)
+
+Instala las dependencias con `python -m pip install -r requirements.txt`. Desde la raíz
+del repositorio, ejecuta `python -m API_Central.API_Central` y prueba
+`curl.exe http://localhost:5000/api/ws`.
+
+Usa el mismo `WATER_DB` que Central (por defecto `water.db`). La API consulta
+los operarios conectados y los riegos en curso a través del panel en
+`http://127.0.0.1:8080/api/estado`. Si Central escucha en otra dirección o puerto,
+configura `CENTRAL_ESTADO_URL` con la URL completa de ese endpoint.
+
+| Método y ruta | Respuesta |
+|---|---|
+| `GET /api/ws` | Estaciones y estado de registro, autenticación, clave y clima |
+| `GET /api/fo` | Operarios registrados con presencia reciente en Kafka |
+| `GET /api/riegos` | Riegos en curso |
+| `GET /api/alertas` | Alertas activas e historial de actualizaciones |
+| `GET /api/auditoria?n=50` | Últimos eventos de auditoría |
+| `PUT /api/clima/WS1` | Guarda el clima de una estación existente |
+
+El PUT acepta JSON como `{"alerta": true, "temp": -2.0, "lluvia": false, "ciudad": "Yakutsk"}`.
+Envía `alerta: false` con la nueva lectura para cancelar la alerta.
+
 ## Pantallas
 
 Cada módulo tiene su consola **y** su pantalla web (solo librería estándar: `common/web.py` + `ui/`).

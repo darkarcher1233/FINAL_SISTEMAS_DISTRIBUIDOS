@@ -5,6 +5,7 @@ import hmac
 import os
 import sqlite3 #DB
 import threading
+from contextlib import closing
 
 DB_PATH = os.environ.get("WATER_DB", "water.db")
 DB_LOCK = threading.Lock()
@@ -21,6 +22,7 @@ def crear_tablas():
     with DB_LOCK:
         conn = _connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS estaciones (
@@ -62,6 +64,20 @@ def crear_tablas():
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS alertas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ws_id TEXT NOT NULL,
+                    alerta INTEGER NOT NULL,
+                    temp REAL NOT NULL,
+                    lluvia INTEGER NOT NULL,
+                    ciudad TEXT NOT NULL,
+                    fecha TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_alertas_ws ON alertas(ws_id, id)")
             # Migración R2: columnas nuevas en estaciones (si ya existen, no hace nada)
             existentes = {f["name"] for f in conn.execute("PRAGMA table_info(estaciones)")}
             for col, tipo in [("password_hash", "TEXT"), ("clave_sim", "TEXT"),
@@ -192,6 +208,83 @@ def guardar_operario(id_operario, nombre):
             conn.commit()
         finally:
             conn.close()
+
+
+def get_estado_estaciones():
+    """Datos públicos de las WS, sin hashes ni claves."""
+    with DB_LOCK, closing(_connect()) as conn:
+        filas = conn.execute(
+            """
+            SELECT id, ubicacion AS ciudad, estado, 1 AS registrada, autenticada,
+                   NULLIF(clave_sim, '') IS NOT NULL AS token_activo, alerta_clima
+            FROM estaciones ORDER BY id
+            """
+        )
+        estaciones = []
+        for fila in filas:
+            estacion = dict(fila)
+            for campo in ("registrada", "autenticada", "token_activo", "alerta_clima"):
+                estacion[campo] = bool(estacion[campo])
+            estaciones.append(estacion)
+        return estaciones
+
+
+def guardar_estado_clima(ws_id, alerta, temp, lluvia, ciudad):
+    """Actualiza la WS y su historial en una transacción. False si la WS no existe."""
+    lectura = (alerta, temp, lluvia, ciudad)
+    with DB_LOCK, closing(_connect()) as conn, conn:
+        actualizadas = conn.execute(
+            "UPDATE estaciones SET alerta_clima = ? WHERE id = ?", (alerta, ws_id)
+        )
+        if not actualizadas.rowcount:
+            return False
+        anterior = conn.execute(
+            "SELECT alerta, temp, lluvia, ciudad FROM alertas WHERE ws_id = ? ORDER BY id DESC LIMIT 1",
+            (ws_id,),
+        ).fetchone()
+        if anterior is None or tuple(anterior) != lectura:
+            conn.execute(
+                "INSERT INTO alertas (ws_id, alerta, temp, lluvia, ciudad) VALUES (?, ?, ?, ?, ?)",
+                (ws_id, *lectura),
+            )
+        return True
+
+
+def get_alertas_clima():
+    """Devuelve las alertas vigentes y el historial de lecturas recibidas."""
+    with DB_LOCK, closing(_connect()) as conn:
+        filas = conn.execute(
+            """
+            SELECT a.id, a.ws_id, a.alerta, a.temp, a.lluvia, a.ciudad, a.fecha,
+                   e.alerta_clima AS estado_actual
+            FROM alertas AS a LEFT JOIN estaciones AS e ON e.id = a.ws_id
+            ORDER BY a.id DESC
+            """
+        )
+        historial = []
+        activas = []
+        vistas = set()
+        for fila in filas:
+            alerta = dict(fila)
+            estado_actual = alerta.pop("estado_actual")
+            alerta["alerta"] = bool(alerta["alerta"])
+            alerta["lluvia"] = bool(alerta["lluvia"])
+            if alerta["ws_id"] not in vistas:
+                if estado_actual and alerta["alerta"]:
+                    activas.append(alerta)
+                vistas.add(alerta["ws_id"])
+            historial.append(alerta)
+        return {"activas": activas, "historial": historial}
+
+
+def get_auditoria(limite):
+    """Devuelve los últimos eventos de auditoría, del más reciente al más antiguo."""
+    with DB_LOCK, closing(_connect()) as conn:
+        filas = conn.execute(
+            "SELECT id, fecha, quien, ip, accion, params FROM auditoria ORDER BY id DESC LIMIT ?",
+            (limite,),
+        )
+        return [dict(fila) for fila in filas]
 
 
 # ---------------- Registry (R2) ----------------

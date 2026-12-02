@@ -51,6 +51,7 @@ def foto_estado(estaciones, lock, eventos, central, operarios, totales=None):
                 "total": totales.get(ws_id, 0.0)
                 + (ws.get("volumen", 0.0) if ws.get("estado") == "REGANDO" else 0.0),
                 "operario": ws.get("operario"),
+                "inicio_riego": inicio,
                 "segundos": int(ahora - inicio) if inicio and ws.get("estado") == "REGANDO" else 0,
                 "duracion": ws.get("duracion") or 0,
                 "ultimo_riego": ws.get("ultimo_riego"),

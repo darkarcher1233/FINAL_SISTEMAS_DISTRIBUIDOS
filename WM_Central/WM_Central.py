@@ -85,8 +85,11 @@ estaciones = {}
 # Sirve para saber qué WS pasa a DESCONECTADA cuando se cierra un socket.
 conexiones = {}
 
-# Hay un hilo por Monitor y todos usan estaciones y conexiones:
-# solo se leen o se modifican con este lock cogido.
+# Último mensaje de presencia de cada operario (hora del broker).
+presencia_fo = {}
+TIMEOUT_FO = 12
+
+# Hay un hilo por Monitor. El lock protege estaciones, conexiones y presencia_fo.
 lock = threading.Lock()
 
 # Eventos para el panel web (los más importantes; la telemetría de cada segundo no)
@@ -598,8 +601,18 @@ def peticion_caducada(timestamp_ms, ahora=None):
 
 
 def procesar_peticion_kafka(datos, timestamp_ms, prod=None, broker=None):
-    """PETICION leída de Kafka. Si es vieja (llegó mientras Central estaba caída) se contesta
-    DENEGADO en vez de lanzar un riego que el operario ya no espera: se responde, no se pierde."""
+    """Procesa un latido de FO o una petición de riego recibida de Kafka."""
+    if isinstance(datos, dict) and datos.get("tipo") == "FO_VIVO":
+        fo_id = datos.get("fo_id")
+        if (isinstance(fo_id, str) and timestamp_ms and timestamp_ms > 0
+                and time.time() - timestamp_ms / 1000 < TIMEOUT_FO
+                and operario_existe(fo_id.lower())):
+            with lock:
+                fo_id = fo_id.lower()
+                ultimo = presencia_fo.get(fo_id, 0)
+                presencia_fo[fo_id] = max(ultimo, timestamp_ms / 1000)
+        return False
+
     if isinstance(datos, dict) and datos.get("tipo") == "PETICION" and peticion_caducada(timestamp_ms):
         fo_id, ws_id = str(datos.get("fo_id", "")), str(datos.get("ws_id", ""))
         motivo = "Petición caducada: WM_Central no estaba disponible cuando se envió"
@@ -698,10 +711,14 @@ def publicar_estado_periodico(broker, pausa=2.0):
 
 # ---------------------- Panel web --------------------------------------------
 def estado_panel():
+    ahora = time.time()
     with lock:
         monitores = len(conexiones)
+        conectados = {id_fo for id_fo, visto in presencia_fo.items() if ahora - visto < TIMEOUT_FO}
     central = {**info, "monitores": monitores}
-    return foto_estado(estaciones, lock, eventos, central, get_operarios(), volumen_por_ws())
+    foto = foto_estado(estaciones, lock, eventos, central, get_operarios(), volumen_por_ws())
+    foto["operarios_conectados"] = [fo for fo in foto["operarios"] if fo["id"].lower() in conectados]
+    return foto
 
 
 def accion_orden(cuerpo):

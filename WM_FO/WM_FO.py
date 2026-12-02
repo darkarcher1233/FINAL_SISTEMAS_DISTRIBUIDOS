@@ -29,6 +29,8 @@ import sys
 import threading
 import time
 
+from kafka.errors import KafkaError
+
 from common.kafka_utils import (
     TOPIC_ORDENES,
     TOPIC_PETICIONES,
@@ -110,6 +112,17 @@ def vigilar_central():
                 alarma(f"{NO_CENTRAL}: no se pueden pedir riegos hasta que vuelva")
             estaba_ok = ok
         time.sleep(1)
+
+
+def publicar_presencia(prod, fin):
+    """Anuncia el FO mientras su consumidor de órdenes esté conectado a Kafka."""
+    while not fin.is_set():
+        if kafka_listo.is_set():
+            try:
+                prod.send(TOPIC_PETICIONES, {"tipo": "FO_VIVO", "fo_id": fo_id}).get(timeout=3)
+            except KafkaError:
+                pass  # El siguiente latido vuelve a intentar el envío.
+        fin.wait(3)
 
 
 def terminar_peticion(ws_id):
@@ -472,19 +485,26 @@ def main():
         print("Argumentos incorrectos. Ejemplo: python -m WM_FO.WM_FO 127.0.0.1:9092 FO1")
         sys.exit(1)
 
+    prod = prod_fo()
+    fin_presencia = threading.Event()
+    presencia = threading.Thread(target=publicar_presencia, args=(prod, fin_presencia), daemon=True)
+
     iniciar_web("operario.html", estado_web, {"solicitar": web_solicitar, "fichero": web_fichero},
                 puerto_defecto=8300, nombre=f"Pantalla del operario {fo_id}")
     threading.Thread(target=consumir_ordenes, daemon=True).start()
     threading.Thread(target=vigilar_central, daemon=True).start()
+    presencia.start()
     print(f"[{fo_id}] conectando a Kafka {broker}...")
     if not kafka_listo.wait(20):
         print(f"[{fo_id}] AVISO: Kafka aún no responde; se sigue reintentando")
 
     try:
-        menu(prod_fo())
+        menu(prod)
     except KeyboardInterrupt:
         pass
     finally:
+        fin_presencia.set()
+        presencia.join()
         if _prod is not None:
             try:
                 _prod.close()   # envía lo que quede pendiente
