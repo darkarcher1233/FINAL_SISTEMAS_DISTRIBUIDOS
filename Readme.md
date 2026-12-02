@@ -71,8 +71,12 @@ python -m WM_W.WM_W
 ```
 
 El módulo consulta OpenWeather cada 4 segundos e imprime la temperatura y el estado de cada estación.
-Para probar una alerta, cambia una ciudad en `WM_W/ciudades.json` a `Yakutsk,RU`
-y comprueba la siguiente ronda. El fichero se puede editar con el módulo en marcha.
+Arranca API_Central con las estaciones dadas de alta. WM_W se conecta a `http://127.0.0.1:5000`
+por defecto. Si la API está en otra máquina, usa `--api-central URL` o la variable
+de entorno `API_CENTRAL_URL`.
+Para probar una alerta, cambia una estación en `WM_W/ciudades.json` a `Yakutsk,RU` y consulta
+`GET /api/alertas`. Al cambiarla de nuevo a una ciudad con clima favorable, la alerta se cancela.
+El fichero se puede editar con el módulo en marcha.
 Usa `--una-vez` para ejecutar una sola ronda o `--ciudades ruta.json` para usar otro fichero.
 
 ## API_Central (Release 2)
