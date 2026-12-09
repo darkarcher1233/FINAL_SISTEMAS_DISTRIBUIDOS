@@ -8,6 +8,7 @@ USO
 
 SOCKETS (semana 1)
   - Conecta por socket al Monitor y recibe  ID#<ws_id>[#<ubicacion>].
+  - CLAVE#<clave> del Monitor: guarda la clave de cifrado de Central (Release 2).
   - Hilo conexion_monitor: responde a HC con OK o KO según 'averia'. Si el Monitor se cae,
     se reintenta la conexión cada pocos segundos.
 
@@ -80,6 +81,7 @@ regando = False     # True -> hay un hilo de riego vivo
 motivo: str | None = None   # motivo con el que acabará el riego actual
 riego: dict | None = None   # datos del riego en curso para la pantalla
 con_monitor = False
+clave: str | None = None   # clave de cifrado de Central; la pasa el Monitor (CLAVE#...)
 kafka_ok = False
 ultimo_estado_central = 0.0   # time.time() del último ESTADO_WS recibido de Central
 _fines_lock = threading.Lock()
@@ -170,7 +172,10 @@ def productor_engine(broker):
 def responder_health_check(sock):
     """Responde cada HC del Monitor con OK o KO según la variable averia.
     El Monitor manda HC cada segundo: si en SIN_HC s no llega ninguno, recibir() lanza
-    TimeoutError y se da el Monitor por perdido (aunque el socket no se haya cerrado)."""
+    TimeoutError y se da el Monitor por perdido (aunque el socket no se haya cerrado).
+    CLAVE#<clave>: se guarda la clave de cifrado de Central. No se responde: el Monitor
+    espera una sola respuesta por cada HC."""
+    global clave
     sock.settimeout(SIN_HC)
     while True:
         msg = common.sockets_utils.recibir(sock)
@@ -180,6 +185,10 @@ def responder_health_check(sock):
             with estado_lock:
                 hay_averia = averia
             common.sockets_utils.enviar(sock, "KO" if hay_averia else "OK")
+        elif msg.startswith("CLAVE#"):
+            with estado_lock:
+                clave = msg.split("#", 1)[1]   # "CLAVE#abc" -> "abc"
+            log("clave de cifrado recibida del Monitor", "OK")   # la clave no se escribe en el log
 
 
 def conexion_monitor(ip_monitor, puerto_monitor, broker):
