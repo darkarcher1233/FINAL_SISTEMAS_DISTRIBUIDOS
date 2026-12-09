@@ -5,7 +5,7 @@ Lo usan: WM_WS/WM_WS_M.py (programa principal) y WM_WS/monitor_engine.py (de Vla
 
 QUÉ TIENE
   - registrar(ip_central, puerto_central, ws_id, ubicacion) -> bool
-        Conecta con WM_Central, envía  REG#<ws_id>#<ubicacion>  y espera  OK.
+        Conecta con WM_Central, envía  REG#<ws_id>#<ubicacion>#<password>  y espera  OK#<clave>.
         Deja el socket ABIERTO: si se cierra, Central marca la WS como DESCONECTADA.
   - mantener_conexion(...)  -> hilo: registra y, si se pierde la conexión con Central
         (Central parada, red caída), vuelve a registrarse cada REINTENTO segundos.
@@ -26,6 +26,7 @@ import socket
 import threading
 
 from common.sockets_utils import enviar, recibir
+from WM_WS.monitor_registry import leer_password
 
 REINTENTO = 3   # segundos entre intentos de registro
 LATIDO = 2      # segundos entre mensajes de vida (VIVO#<id>); Central da la WS por perdida a los 6 s
@@ -33,6 +34,7 @@ LATIDO = 2      # segundos entre mensajes de vida (VIVO#<id>); Central da la WS 
 _lock = threading.Lock()
 _conexion_central = None
 _ws_id = None
+clave = None   # clave de cifrado que da Central en cada REG aceptado (solo en memoria)
 _parar = threading.Event()
 
 al_registrar = None   # callback sin argumentos tras cada REG aceptado
@@ -46,16 +48,25 @@ def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
   """Se autentica en Central (REG) y conserva abierta la conexión mientras siga activa.
   Si falla deja el motivo en estado["ultimo_error"] y devuelve False.
   silencioso=True: no avisa del fallo (lo hace mantener_conexion, solo cuando cambia)."""
-  global _conexion_central, _ws_id
+  global _conexion_central, _ws_id, clave
 
   estado["central"] = f"{ip_central}:{puerto}"
+
+  # Se lee en cada intento: así, al registrarse desde el menú, no hay que reiniciar el Monitor
+  password = leer_password(ws_id)
+  if password is None:
+    estado["ultimo_error"] = f"Imposible autenticarse: {ws_id} no está registrada (opción 1 del menú)"
+    if not silencioso:
+      avisar(estado["ultimo_error"])
+    return False
+
   conexion = None
   try:
     conexion = socket.create_connection((ip_central, puerto), timeout=5)
-    enviar(conexion, f"REG#{ws_id}#{ubicacion}")
+    enviar(conexion, f"REG#{ws_id}#{ubicacion}#{password}")
     respuesta = recibir(conexion)
-    if respuesta != "OK":
-      motivo = (respuesta or "sin respuesta").split("#", 1)[-1]   # "ERROR#WS no registrada" -> motivo
+    if respuesta is None or not respuesta.startswith("OK#"):
+      motivo = (respuesta or "sin respuesta").split("#", 1)[-1]   # "ERROR#CREDENCIALES" -> motivo
       estado["ultimo_error"] = f"WM_Central ha denegado el registro de {ws_id}: {motivo}"
       conexion.close()
       if not silencioso:
@@ -74,6 +85,7 @@ def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
     conexion_anterior = _conexion_central
     _conexion_central = conexion
     _ws_id = ws_id
+    clave = respuesta.split("#", 1)[1]   # "OK#abc" -> "abc"
   if conexion_anterior is not None:
     conexion_anterior.close()
 

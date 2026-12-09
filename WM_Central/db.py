@@ -389,6 +389,21 @@ def get_ws(id_estacion):
             conn.close()
 
 
+def guardar_clave(id_estacion, clave):
+    """Guarda la clave de cifrado de una WS y la marca como autenticada."""
+    _ensure_tables()
+    with DB_LOCK:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE estaciones SET clave_sim = ?, autenticada = 1 WHERE id = ?",
+                (clave, id_estacion),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
 def volumen_por_ws():
     """{ws_id: litros suministrados en total} sumando todos los riegos terminados."""
     _ensure_tables()

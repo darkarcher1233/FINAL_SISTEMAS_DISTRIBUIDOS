@@ -1,0 +1,125 @@
+"""
+monitor_registry.py: parte del MONITOR que habla con WM_Registry (API REST por HTTPS)
+Responsable: Vlad · Release 2
+Lo usa: WM_WS/WM_WS_M.py (opciones del menú)
+
+QUÉ TIENE
+  - registrarse(ws_id, ubicacion, password) -> POST /ws y guarda credenciales_<WS>.json
+  - darse_de_baja(ws_id)                    -> DELETE /ws/<id> y borra credenciales_<WS>.json
+  - leer_password(ws_id)                    -> password guardado o None (lo usa monitor_central.py)
+  Si algo va mal lanzan ErrorRegistry con el motivo.
+
+SEGURIDAD
+  El certificado del Registry es autofirmado: solo se confía en WM_Registry/cert.pem.
+  También se comprueba que el certificado sea del host al que se conecta.
+
+La dirección del Registry sale de REGISTRY=<ip:puerto> (variable de entorno o .env).
+"""
+
+import http.client
+import json
+import os
+import ssl
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CERT = os.path.join(RAIZ, "WM_Registry", "cert.pem")
+RUTA_ENV = os.path.join(RAIZ, ".env")
+TIMEOUT = 5   # segundos de espera máxima
+
+
+class ErrorRegistry(Exception):
+    """No se ha podido hacer la operación en Registry."""
+
+
+def ruta_credenciales(ws_id):
+    return os.path.join(RAIZ, "credenciales_" + ws_id + ".json")
+
+
+def leer_password(ws_id):
+    """Devuelve el password guardado de la WS o None si no está registrada."""
+    try:
+        with open(ruta_credenciales(ws_id), encoding="utf-8") as fichero:
+            datos = json.load(fichero)
+        return datos["password"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _leer_variable(nombre):
+    """Busca la variable en el entorno y, si no está, en el fichero .env."""
+    valor = os.environ.get(nombre, "").strip()
+    if valor:
+        return valor
+    if os.path.isfile(RUTA_ENV):
+        with open(RUTA_ENV, encoding="utf-8-sig") as fichero:
+            for linea in fichero:
+                clave, _, valor = linea.partition("=")
+                if clave.strip() == nombre:
+                    return valor.strip()
+    return ""
+
+
+def _direccion_registry():
+    """Devuelve (host, puerto) del Registry."""
+    direccion = _leer_variable("REGISTRY")
+    host, _, puerto = direccion.rpartition(":")
+    if not host or not puerto.isdigit():
+        raise ErrorRegistry("Falta REGISTRY=<ip:puerto> en el .env o está mal escrita")
+    return host, int(puerto)
+
+
+def _peticion(metodo, ruta, datos=None):
+    """Hace la petición HTTPS. Devuelve (código HTTP, dict de la respuesta)."""
+    host, puerto = _direccion_registry()
+    if not os.path.isfile(CERT):
+        raise ErrorRegistry("Falta el certificado del Registry: " + CERT)
+
+    cuerpo = None
+    cabeceras = {}
+    if datos is not None:
+        cuerpo = json.dumps(datos).encode("utf-8")
+        cabeceras["Content-Type"] = "application/json"
+
+    conexion = None
+    try:
+        # create_default_context activa la verificación del certificado y del host
+        contexto = ssl.create_default_context(cafile=CERT)
+        conexion = http.client.HTTPSConnection(host, puerto, timeout=TIMEOUT, context=contexto)
+        conexion.request(metodo, ruta, cuerpo, cabeceras)
+        respuesta = conexion.getresponse()
+        contenido = json.loads(respuesta.read())
+        return respuesta.status, contenido
+    except ssl.SSLCertVerificationError as error:
+        raise ErrorRegistry("Certificado del Registry no válido: " + error.verify_message)
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        raise ErrorRegistry(f"Sin respuesta válida del Registry ({host}:{puerto}): {error}")
+    finally:
+        if conexion is not None:
+            conexion.close()
+
+
+def registrarse(ws_id, ubicacion, password):
+    """Da de alta la WS en Registry y guarda sus credenciales."""
+    datos = {"id": ws_id, "ubicacion": ubicacion, "password": password}
+    codigo, respuesta = _peticion("POST", "/ws", datos)
+    if codigo != 201:
+        raise ErrorRegistry(f"Registry respondió {codigo}: {respuesta.get('error', '')}")
+
+    try:
+        with open(ruta_credenciales(ws_id), "w", encoding="utf-8") as fichero:
+            json.dump({"id": ws_id, "password": password}, fichero)
+    except OSError as error:
+        raise ErrorRegistry(f"{ws_id} registrada, pero no se guardaron las credenciales: {error}")
+
+
+def darse_de_baja(ws_id):
+    """Da de baja la WS en Registry y borra sus credenciales."""
+    codigo, respuesta = _peticion("DELETE", "/ws/" + ws_id)
+    if codigo != 200:
+        raise ErrorRegistry(f"Registry respondió {codigo}: {respuesta.get('error', '')}")
+
+    try:
+        if os.path.exists(ruta_credenciales(ws_id)):
+            os.remove(ruta_credenciales(ws_id))
+    except OSError as error:
+        raise ErrorRegistry(f"{ws_id} dada de baja, pero no se borraron las credenciales: {error}")

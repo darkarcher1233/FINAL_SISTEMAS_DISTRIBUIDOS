@@ -7,24 +7,26 @@ USO
     python -m WM_WS.WM_WS_M <puerto_para_engine> <ip_central:puerto> <id_ws> [ubicacion]
     Pantalla web: la URL sale por consola (otro puerto: variable de entorno WEB_PORT)
 
-QUÉ HACE (solo coordinar: la lógica está en los otros dos ficheros)
+QUÉ HACE (solo coordinar: la lógica está en los otros ficheros)
   1. Leer y validar los argumentos
   2. monitor_engine.iniciar_servidor_engine(...)  -> en un hilo: espera al Engine y
                                                      hace el health check (Vlad)
   3. monitor_central.mantener_conexion(...)       -> en un hilo: se registra en Central y
                                                      se vuelve a registrar si se cae (Abde)
-  4. Pantalla web (ui/monitor.html) y mantenerse vivo
+  4. Pantalla web (ui/monitor.html)
+  5. Menú de consola: registrarse / darse de baja en Registry (monitor_registry.py)
 
 POR QUÉ ESTÁ DIVIDIDO: cada uno trabaja en su fichero y no hay conflictos en Git.
 """
 
+import getpass
 import os
 import sys
 import threading
 import time
 
-from common.web import Registro, iniciar_web
-from WM_WS import monitor_central, monitor_engine
+from common.web import Registro, esperar_sin_teclado, iniciar_web
+from WM_WS import monitor_central, monitor_engine, monitor_registry
 
 eventos = Registro()
 
@@ -40,6 +42,50 @@ def avisar(texto):
     else:
         nivel = "INFO"
     eventos.add(texto, nivel)
+
+
+def opcion_registrarse(ws_id, ubicacion):
+    password = getpass.getpass("Password (no se ve al escribir): ")
+    if not password or "#" in password:
+        print("El password no puede estar vacío ni contener '#'.")
+        return
+    try:
+        monitor_registry.registrarse(ws_id, ubicacion, password)
+        avisar(f"WS {ws_id} registrada en Registry. Credenciales guardadas.")
+    except monitor_registry.ErrorRegistry as error:
+        avisar(f"Imposible registrarse: {error}")
+
+
+def opcion_baja(ws_id):
+    respuesta = input(f"¿Dar de baja {ws_id}? (s/n): ").strip().lower()
+    if respuesta != "s":
+        print("Baja cancelada.")
+        return
+    try:
+        monitor_registry.darse_de_baja(ws_id)
+        avisar(f"WS {ws_id} dada de baja en Registry.")
+    except monitor_registry.ErrorRegistry as error:
+        avisar(f"Imposible darse de baja: {error}")
+
+
+def menu(ws_id, ubicacion):
+    """Menú de consola. Si no hay teclado, el Monitor sigue funcionando sin menú."""
+    ayuda = "1 registrarse en Registry  2 darse de baja  0 salir"
+    print(ayuda)
+    while True:
+        try:
+            opcion = input("> ").strip()
+            if opcion == "1":
+                opcion_registrarse(ws_id, ubicacion)
+            elif opcion == "2":
+                opcion_baja(ws_id)
+            elif opcion == "0":
+                return
+            else:
+                print(ayuda)
+        except EOFError:
+            esperar_sin_teclado(f"Monitor {ws_id}")
+            return
 
 
 def main():
@@ -99,8 +145,7 @@ def main():
     ).start()
 
     try:
-        while True:
-            time.sleep(1)
+        menu(ws_id, ubicacion)
     except KeyboardInterrupt:
         print("Cerrando conexión con Central.")
     finally:
