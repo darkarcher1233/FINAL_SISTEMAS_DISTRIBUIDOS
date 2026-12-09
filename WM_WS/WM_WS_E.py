@@ -23,6 +23,8 @@ KAFKA (semana 2)
   - CIFRADO (Release 2): TELEMETRIA, FIN y PETICION van cifrados con la clave de Central en
     un sobre {"ws_id", "data"} (common/crypto_utils.py). Sin clave no se envían: la
     TELEMETRIA se salta, el FIN se guarda y se reintenta, la PETICION da error.
+    Las órdenes REGAR / BLOQUEAR / ACTIVAR llegan cifradas y se descifran con la misma clave;
+    si llegan en claro o no se pueden descifrar, se descartan.
   - El riego termina por: tiempo agotado · tecla 's' · averia · orden BLOQUEAR · Monitor perdido
         -> publica FIN (operario, volumen, duracion, motivo)
 
@@ -63,7 +65,7 @@ from common.kafka_utils import (
     consumidor,
     productor,
 )
-from common.crypto_utils import cifrar
+from common.crypto_utils import ORDENES_WS, cifrar, descifrar
 from common.web import Registro, esperar_sin_teclado, iniciar_web
 
 REINTENTO = 3   # segundos entre reintentos (Monitor o Kafka caídos)
@@ -412,6 +414,16 @@ def procesar_orden(datos, broker):
         ultimo_estado_central = time.time()   # Central está viva
         return
     if not isinstance(datos, dict) or datos.get("ws_id") != ws_id:
+        return
+    if "data" in datos:   # orden cifrada de Central para esta WS
+        with estado_lock:
+            clave_actual = clave
+        datos = descifrar(clave_actual, datos)
+        if datos is None:
+            log("orden cifrada descartada: no se puede descifrar con la clave actual", "AVISO")
+            return
+    elif datos.get("tipo") in ORDENES_WS:   # una orden en claro no es de Central: se descarta
+        log(f"orden {datos.get('tipo')} sin cifrar descartada", "AVISO")
         return
     tipo = datos.get("tipo")
     if tipo == "REGAR":

@@ -36,6 +36,9 @@ RELEASE 2 · CIFRADO (common/crypto_utils.py)
   - 'telemetria': solo se aceptan sobres. 'peticiones': sobre = petición de la propia WS;
     en claro = petición de un FO (los FO no cifran, lo dice el enunciado).
   - Lo que no se puede descifrar se descarta y se avisa en el log.
+  - Las órdenes a una WS (REGAR, BLOQUEAR, ACTIVAR) salen cifradas con su clave
+    (_emitir_orden). Si la WS no tiene clave, la orden no se envía. El resto de 'ordenes'
+    (ESTADO_WS, AUTORIZADO, DENEGADO, AVISO, RESUMEN...) es para los FO y va en claro.
 
 ESTADOS: DISPONIBLE · REGANDO · FUGA · FUERA_SERVICIO · DESCONECTADA
 MENSAJES: docs/PROTOCOLO.md
@@ -74,7 +77,7 @@ from common.kafka_utils import (
     crear_topics,
     productor,
 )
-from common.crypto_utils import descifrar
+from common.crypto_utils import ORDENES_WS, cifrar, descifrar
 from common.sockets_utils import enviar, recibir
 from common.web import Registro
 
@@ -388,13 +391,31 @@ def procesar_telemetria(mensaje, prod=None):
         return False
 
 
+def _cifrar_orden(mensaje):
+    """Mete una orden para una WS en un sobre cifrado con la clave de esa WS (la de la BD).
+    Devuelve None (y lo avisa) si la WS no tiene clave: no se ha autenticado o se le revocó."""
+    ws_id = mensaje.get("ws_id")
+    ws = get_ws(ws_id) if isinstance(ws_id, str) else None
+    clave = ws["clave_sim"] if ws is not None else None
+    if not clave:
+        log(f"AVISO: orden {mensaje.get('tipo')} para {ws_id} no enviada: la WS no tiene clave", "AVISO")
+        return None
+    return cifrar(clave, ws_id, mensaje)
+
+
 def _emitir_orden(prod, mensaje):
-    """Envía un mensaje al topic 'ordenes' usando el productor indicado."""
+    """Envía un mensaje al topic 'ordenes' usando el productor indicado.
+    Las órdenes a una WS (ORDENES_WS) se cifran; los mensajes para los FO van en claro."""
     if mensaje is None or not isinstance(mensaje, dict):
         return None
     if prod is None:
         return None
-    prod.send(TOPIC_ORDENES, mensaje)
+    enviado = mensaje
+    if mensaje.get("tipo") in ORDENES_WS:
+        enviado = _cifrar_orden(mensaje)
+        if enviado is None:
+            return None
+    prod.send(TOPIC_ORDENES, enviado)
     prod.flush()
     return mensaje
 

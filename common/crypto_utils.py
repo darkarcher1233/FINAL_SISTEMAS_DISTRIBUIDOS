@@ -6,6 +6,7 @@ Lo usan: WM_Central (cifra órdenes, descifra telemetría y peticiones) y WM_WS_
 QUÉ TIENE
   - cifrar(clave, ws_id, mensaje)  -> {"ws_id": ws_id, "data": "<token Fernet>"}
   - descifrar(clave, sobre)        -> el mensaje (dict) o None si no se puede confiar en él
+  - ORDENES_WS: órdenes de Central a una WS. Van SIEMPRE cifradas; en claro se descartan.
 
 POR QUÉ FERNET (el enunciado pide justificar el cifrado elegido)
   - Es simétrico: una clave por WS, la que da Central en la autenticación (OK#<clave>).
@@ -22,6 +23,8 @@ EL SOBRE
 import json
 
 from cryptography.fernet import Fernet, InvalidToken
+
+ORDENES_WS = ("REGAR", "BLOQUEAR", "ACTIVAR")
 
 
 def cifrar(clave, ws_id, mensaje):
