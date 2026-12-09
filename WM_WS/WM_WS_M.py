@@ -19,7 +19,6 @@ QUÉ HACE (solo coordinar: la lógica está en los otros ficheros)
 POR QUÉ ESTÁ DIVIDIDO: cada uno trabaja en su fichero y no hay conflictos en Git.
 """
 
-import getpass
 import os
 import sys
 import threading
@@ -45,12 +44,8 @@ def avisar(texto):
 
 
 def opcion_registrarse(ws_id, ubicacion):
-    password = getpass.getpass("Password (no se ve al escribir): ")
-    if not password or "#" in password:
-        print("El password no puede estar vacío ni contener '#'.")
-        return
     try:
-        monitor_registry.registrarse(ws_id, ubicacion, password)
+        monitor_registry.registrarse(ws_id, ubicacion)
         avisar(f"WS {ws_id} registrada en Registry. Credenciales guardadas.")
     except monitor_registry.ErrorRegistry as error:
         avisar(f"Imposible registrarse: {error}")

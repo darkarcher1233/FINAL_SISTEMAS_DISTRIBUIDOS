@@ -4,7 +4,8 @@ Responsable: Vlad · Release 2
 Lo usa: WM_WS/WM_WS_M.py (opciones del menú)
 
 QUÉ TIENE
-  - registrarse(ws_id, ubicacion, password) -> POST /ws y guarda credenciales_<WS>.json
+  - registrarse(ws_id, ubicacion)           -> POST /ws; Registry devuelve el password y se
+                                               guarda en credenciales_<WS>.json
   - darse_de_baja(ws_id)                    -> DELETE /ws/<id> y borra credenciales_<WS>.json
   - leer_password(ws_id)                    -> password guardado o None (lo usa monitor_central.py)
   Si algo va mal lanzan ErrorRegistry con el motivo.
@@ -98,12 +99,15 @@ def _peticion(metodo, ruta, datos=None):
             conexion.close()
 
 
-def registrarse(ws_id, ubicacion, password):
-    """Da de alta la WS en Registry y guarda sus credenciales."""
-    datos = {"id": ws_id, "ubicacion": ubicacion, "password": password}
+def registrarse(ws_id, ubicacion):
+    """Da de alta la WS en Registry y guarda las credenciales que devuelve."""
+    datos = {"id": ws_id, "ubicacion": ubicacion}
     codigo, respuesta = _peticion("POST", "/ws", datos)
     if codigo != 201:
         raise ErrorRegistry(f"Registry respondió {codigo}: {respuesta.get('error', '')}")
+    password = respuesta.get("password")
+    if not isinstance(password, str) or not password:
+        raise ErrorRegistry("Registry no ha devuelto las credenciales")
 
     try:
         with open(ruta_credenciales(ws_id), "w", encoding="utf-8") as fichero:

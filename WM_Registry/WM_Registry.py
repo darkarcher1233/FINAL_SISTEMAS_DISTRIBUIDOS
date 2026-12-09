@@ -4,13 +4,17 @@ Uso (desde la raíz del repo):
     python -m WM_Registry.WM_Registry [puerto]      # por defecto 8443
 
 Endpoints:
-    POST   /ws         {"id": "WS1", "ubicacion": "Alicante", "password": "..."}  -> 201 | 400
+    POST   /ws         {"id": "WS1", "ubicacion": "Alicante"}
+                       -> 201 {"id", "ubicacion", "password"} | 400
+                       El password lo genera Registry: son las credenciales que la WS usará
+                       para autenticarse en WM_Central (el enunciado pide que las devuelva Registry).
     GET    /ws/<id>    -> 200 {"id", "ubicacion", "estado"} | 404
     DELETE /ws/<id>    -> 200 | 404
 """
 
 import json
 import os
+import secrets
 import ssl
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def do_POST(self):
-        """/ws: lee JSON del cuerpo, valida id/ubicacion/password y llama a registrar_ws."""
+        """/ws: lee JSON del cuerpo, valida id/ubicacion, genera el password y lo devuelve."""
         if self.path != "/ws":
             self._responder(404, {"error": "Ruta no encontrada"})
             return
@@ -58,14 +62,17 @@ class Handler(BaseHTTPRequestHandler):
             self._responder(400, {"error": "El cuerpo debe ser un objeto JSON"})
             return
 
-        for campo in ("id", "ubicacion", "password"):
+        for campo in ("id", "ubicacion"):
             valor = datos.get(campo)
             if not isinstance(valor, str) or not valor:
                 self._responder(400, {"error": f"Falta {campo} o no es texto"})
                 return
 
-        registrar_ws(datos["id"], datos["ubicacion"], datos["password"])
-        self._responder(201, {"id": datos["id"], "ubicacion": datos["ubicacion"]})
+        # Password aleatorio y seguro. token_urlsafe solo usa letras, números, '-' y '_':
+        # nunca lleva '#', que separa los campos de REG en el socket con Central
+        password = secrets.token_urlsafe(16)
+        registrar_ws(datos["id"], datos["ubicacion"], password)
+        self._responder(201, {"id": datos["id"], "ubicacion": datos["ubicacion"], "password": password})
 
     def do_GET(self):
         """/ws/<id>: get_ws y devuelve id, ubicacion, estado (sin password_hash)."""
