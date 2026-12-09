@@ -83,6 +83,8 @@ ws_id: str | None = None   # lo manda el Monitor (ID#...)
 ubicacion = ""
 averia = False      # True -> HC responde KO; si estamos regando, el riego acaba como FUGA
 bloqueada = False   # True -> la estación no acepta REGAR
+bloqueada_clima = False   # True -> fuera de servicio por alerta climática (PARADA de Central)
+token_clima_pendiente: dict | None = None   # sobre que no se pudo abrir: se reintenta al llegar otra clave
 regando = False     # True -> hay un hilo de riego vivo
 motivo: str | None = None   # motivo con el que acabará el riego actual
 riego: dict | None = None   # datos del riego en curso para la pantalla
@@ -193,8 +195,9 @@ def responder_health_check(sock):
     El Monitor manda HC cada segundo: si en SIN_HC s no llega ninguno, recibir() lanza
     TimeoutError y se da el Monitor por perdido (aunque el socket no se haya cerrado).
     CLAVE#<clave>: se guarda la clave de cifrado de Central. No se responde: el Monitor
-    espera una sola respuesta por cada HC."""
-    global clave
+    espera una sola respuesta por cada HC. Si había una orden de clima pendiente (llegó antes
+    que la clave), se aplica ahora."""
+    global clave, token_clima_pendiente
     sock.settimeout(SIN_HC)
     while True:
         msg = common.sockets_utils.recibir(sock)
@@ -207,7 +210,13 @@ def responder_health_check(sock):
         elif msg.startswith("CLAVE#"):
             with estado_lock:
                 clave = msg.split("#", 1)[1]   # "CLAVE#abc" -> "abc"
+                pendiente, token_clima_pendiente = token_clima_pendiente, None
+                clave_nueva = clave
             log("clave de cifrado recibida del Monitor", "OK")   # la clave no se escribe en el log
+            orden = descifrar(clave_nueva, pendiente) if pendiente is not None else None
+            if orden is not None and orden.get("tipo") in ORDENES_CLIMA:
+                with estado_lock:
+                    _aplicar_orden_clima(orden)
 
 
 def conexion_monitor(ip_monitor, puerto_monitor, broker):
@@ -352,8 +361,9 @@ def iniciar_riego(duracion: int, operario: str, broker: str) -> bool:
         if not con_monitor:
             log("orden de riego ignorada: WS averiada (sin monitor)", "AVISO")
             return False
-        if bloqueada:
-            log("orden de riego ignorada: estacion bloqueada", "AVISO")
+        if bloqueada or bloqueada_clima:
+            causa = " por alerta climática" if bloqueada_clima else ""
+            log(f"orden de riego ignorada: estación bloqueada{causa}", "AVISO")
             return False
         if regando:
             log("orden de riego ignorada: ya estamos regando", "AVISO")
@@ -408,8 +418,25 @@ def poner_averia(valor: bool):
 
 
 # ---------------------- Hilo 3: consumidor de 'ordenes' -----------------------
+ORDENES_CLIMA = ("PARADA", "RESTAURAR_CLIMA")   # de Central por alerta de WM_W (siempre cifradas)
+
+
+def _aplicar_orden_clima(orden):
+    """Aplica una orden de clima ya descifrada. Se llama con estado_lock adquirido.
+    PARADA no corta el riego en curso: la WS queda fuera de servicio al terminarlo."""
+    global bloqueada_clima
+    tipo = orden.get("tipo")
+    if tipo == "PARADA" and not bloqueada_clima:
+        bloqueada_clima = True
+        texto = "Alerta climática: fuera de servicio al terminar el riego" if regando else "Fuera de servicio por clima"
+        log(texto, "AVISO")
+    elif tipo == "RESTAURAR_CLIMA" and bloqueada_clima:
+        bloqueada_clima = False
+        log("Alerta climática cancelada", "OK")
+
+
 def procesar_orden(datos, broker):
-    global bloqueada, ultimo_estado_central
+    global bloqueada, ultimo_estado_central, token_clima_pendiente
     if isinstance(datos, dict) and datos.get("tipo") == "ESTADO_WS":
         ultimo_estado_central = time.time()   # Central está viva
         return
@@ -418,12 +445,22 @@ def procesar_orden(datos, broker):
     if "data" in datos:   # orden cifrada de Central para esta WS
         with estado_lock:
             clave_actual = clave
-        datos = descifrar(clave_actual, datos)
-        if datos is None:
-            log("orden cifrada descartada: no se puede descifrar con la clave actual", "AVISO")
+        orden = descifrar(clave_actual, datos)
+        if orden is None:
+            # Sin clave todavía, o Central ya cifró con la clave nueva y aún no ha llegado:
+            # se guarda y, si es de clima, se aplica cuando llegue la clave (CLAVE#)
+            with estado_lock:
+                token_clima_pendiente = datos
+            log("orden cifrada sin poder descifrar con la clave actual: se reintenta con la próxima", "AVISO")
             return
+        if orden.get("tipo") in ORDENES_CLIMA:
+            with estado_lock:
+                _aplicar_orden_clima(orden)
+            return
+        datos = orden
     elif datos.get("tipo") in ORDENES_WS:   # una orden en claro no es de Central: se descarta
         log(f"orden {datos.get('tipo')} sin cifrar descartada", "AVISO")
+        return
         return
     tipo = datos.get("tipo")
     if tipo == "REGAR":
@@ -520,12 +557,15 @@ def estado_web():
             estado = "FUERA_SERVICIO"
         elif regando:
             estado = "REGANDO"
+        elif bloqueada_clima:
+            estado = "FUERA_SERVICIO"
         else:
             estado = "DISPONIBLE"
         r = dict(riego) if riego else None
         return {
             "ws_id": ws_id, "ubicacion": ubicacion, "monitor": monitor_dir, "con_monitor": con_monitor,
             "kafka": kafka_ok, "central": central_ok(), "bloqueada": bloqueada, "averia": averia, "estado": estado,
+            "alerta_clima": bloqueada_clima,
             "riego": r, "eventos": eventos.lista(),
         }
 

@@ -15,6 +15,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+from common.web import iniciar_web
+
 
 URL_TIEMPO = "https://api.openweathermap.org/data/2.5/weather"
 INTERVALO = 4
@@ -162,11 +164,14 @@ def notificar_cambios(url: str, lecturas: dict, confirmadas: dict[str, bool],
 
 
 def mostrar_tiempo(ruta: Path, clave: str, executor: ThreadPoolExecutor,
-                   url_api: str, confirmadas: dict[str, bool]) -> bool:
+                   url_api: str, confirmadas: dict[str, bool], publicar=None) -> bool:
     try:
         ciudades = leer_ciudades(ruta)
     except (OSError, ValueError) as exc:
-        print(f"[WM_W] {ruta.name} · ERROR: {exc}", file=sys.stderr, flush=True)
+        error = f"{ruta.name} · {exc}"
+        print(f"[WM_W] ERROR: {error}", file=sys.stderr, flush=True)
+        if publicar:
+            publicar(error=error)
         return False
 
     # Las estaciones de la misma ciudad comparten una petición por ronda.
@@ -175,22 +180,50 @@ def mostrar_tiempo(ruta: Path, clave: str, executor: ThreadPoolExecutor,
         for ciudad in dict.fromkeys(ciudades.values())
     }
     lecturas = {}
+    estaciones_web = []
     todas_correctas = True
     for estacion, ciudad in ciudades.items():
+        vista = {"id": estacion, "ciudad": ciudad}
+        estaciones_web.append(vista)
         try:
             temperatura, condicion = consultas[ciudad].result()
         except ErrorOpenWeather as exc:
+            vista["error"] = str(exc)
             print(f"{estacion} · {ciudad} · ERROR: {exc}", file=sys.stderr, flush=True)
             todas_correctas = False
             continue
 
+        # Las temperaturas inferiores a cero también activan la alerta.
         lluvia = condicion in CONDICIONES_LLUVIA
+
         alerta = temperatura < 0 or lluvia or condicion == "Snow"
         lecturas[estacion] = {"alerta": alerta, "temp": temperatura, "lluvia": lluvia, "ciudad": ciudad}
+        vista.update(alerta=alerta, temp=temperatura, condicion=condicion)
         estado = "ALERTA" if alerta else "OK"
         print(f"{estacion} · {ciudad} · {temperatura:.1f} °C · {estado}", flush=True)
 
+    envios_lectura = {
+        vista["id"]: executor.submit(
+            consultar_api, url_api, f"/api/lectura-clima/{quote(vista['id'], safe='')}",
+            {"ciudad": vista["ciudad"], "temp": vista["temp"],
+             "condicion": vista["condicion"], "alerta": vista["alerta"]},
+        )
+        for vista in estaciones_web if "error" not in vista
+    }
+    for ws_id, envio in envios_lectura.items():
+        try:
+            respuesta = envio.result()
+            if not isinstance(respuesta, dict) or respuesta.get("ok") is not True:
+                raise ErrorAPICentral("lectura no confirmada")
+        except ErrorAPICentral as exc:
+            print(f"{ws_id} · ERROR al enviar lectura: {exc}", file=sys.stderr, flush=True)
+            todas_correctas = False
+
     notificadas = notificar_cambios(url_api, lecturas, confirmadas, executor)
+    if publicar:
+        for vista in estaciones_web:
+            vista["confirmada"] = confirmadas.get(vista["id"])
+        publicar(estaciones=estaciones_web, actualizada=time.time(), error=None)
     return todas_correctas and notificadas
 
 
@@ -215,13 +248,23 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         parser.exit(1, f"[WM_W] {exc}\n")
 
+    estado_web = {"estaciones": [], "actualizada": None, "error": None}
+
+    def publicar(**cambios):
+        nonlocal estado_web
+        estado_web = {**estado_web, **cambios}
+
+    if not args.una_vez:
+        iniciar_web("meteorologia.html", lambda: estado_web, puerto_defecto=8400,
+                    nombre="Oficina meteorológica")
+
     confirmadas = {}
     try:
         with ThreadPoolExecutor(max_workers=8) as executor:
             while True:
                 inicio = time.monotonic()
                 # Volver a leer el fichero permite cambiar las ciudades en marcha.
-                correcto = mostrar_tiempo(args.ciudades, clave, executor, url_api, confirmadas)
+                correcto = mostrar_tiempo(args.ciudades, clave, executor, url_api, confirmadas, publicar)
                 if args.una_vez:
                     return 0 if correcto else 1
                 time.sleep(max(0, INTERVALO - (time.monotonic() - inicio)))

@@ -57,7 +57,12 @@ from cryptography.fernet import Fernet
 from WM_Central.db import (
     comprobar_password,
     crear_tablas,
+    get_alertas_clima,
+    get_auditoria,
     get_estaciones,
+    get_estado_estaciones,
+    get_controles_riego,
+    get_lecturas_clima,
     get_operarios,
     get_ws,
     guardar_clave,
@@ -108,6 +113,8 @@ TIMEOUT_FO = 12
 
 # Hay un hilo por Monitor. El lock protege estaciones, conexiones y presencia_fo.
 lock = threading.Lock()
+# Mantiene el orden de PARADA, RESTAURAR_CLIMA y REGAR en la cola de órdenes.
+ordenes_riego_lock = threading.Lock()
 
 # Eventos para el panel web (los más importantes; la telemetría de cada segundo no)
 eventos = Registro()
@@ -138,6 +145,10 @@ def _nueva_ws(ubicacion, estado):
     return {"ubicacion": ubicacion, "estado": estado, "caudal": 0.0, "volumen": 0.0,
             "operario": None, "inicio_riego": None, "duracion": 0, "ultimo_riego": None,
             "motivo_fuga": None}
+
+
+def _estado_reposo(control):
+    return FUERA_SERVICIO if control.get("alerta_clima") or control.get("bloqueo_manual") else DISPONIBLE
 
 
 def _limpiar_riego(ws):
@@ -219,19 +230,19 @@ def autenticar_ws(conn, ws_id, ubicacion, password):
 
 
 def registrar_ws(conn, ws_id, ubicacion):
-    """Deja la WS DISPONIBLE con esta conexión (la crea si no existía: solo lo hacen los tests)."""
+    """Registra la conexión y aplica los bloqueos persistidos de la WS."""
     with lock:
         ya_existia = ws_id in estaciones
         anterior = conexiones.get(ws_id)
         ws = estaciones.setdefault(ws_id, _nueva_ws(ubicacion, DISPONIBLE))
         ws["ubicacion"] = ubicacion
-        ws["estado"] = DISPONIBLE
+        guardar_estacion(ws_id, ubicacion)
+        ws["estado"] = _estado_reposo(get_controles_riego(ws_id).get(ws_id, {}))
         ws["motivo_fuga"] = None
         ws["volumen"] = 0.0
         _limpiar_riego(ws)
         conexiones[ws_id] = conn
-        guardar_estacion(ws_id, ubicacion)
-        set_estado(ws_id, DISPONIBLE)
+        set_estado(ws_id, ws["estado"])
 
         if ya_existia:
             log(f"REG: {ws_id} autenticada (ubicación: {ubicacion})")
@@ -274,15 +285,16 @@ def cambiar_estado(conn_o_ws_id, ws_id=None, nuevo_estado=None):
         if nuevo_estado == estado_anterior == FUGA:
             return True   # ya se sabía (p. ej. por el FIN del riego): no se repite
         if nuevo_estado in ESTADOS:
-            ws["estado"] = nuevo_estado
             if nuevo_estado == DISPONIBLE:
                 ws["volumen"] = 0.0
                 ws["motivo_fuga"] = None
                 ws["operario"] = None   # un FIN pendiente trae su propio operario
                 _limpiar_riego(ws)
+                nuevo_estado = _estado_reposo(get_controles_riego(ws_id).get(ws_id, {}))
             elif nuevo_estado == FUGA:
                 ws["motivo_fuga"] = "Avería avisada por el monitor"
                 ws["caudal"] = 0.0
+            ws["estado"] = nuevo_estado
             set_estado(ws_id, nuevo_estado)
             log(f"ESTADO: {ws_id} {estado_anterior} -> {nuevo_estado}")
             imprimir_tabla()
@@ -369,7 +381,8 @@ def procesar_telemetria(mensaje, prod=None):
             # Si el riego acabó por FUGA o BLOQUEO la WS se queda en ese estado. El FIN por FUGA
             # suele llegar (Kafka) antes que el aviso del Monitor (socket): se pasa ya a FUGA
             if ws["estado"] == REGANDO:
-                ws["estado"] = FUGA if motivo == "FUGA" else DISPONIBLE
+                control = get_controles_riego(ws_id).get(ws_id, {})
+                ws["estado"] = FUGA if motivo == "FUGA" else _estado_reposo(control)
                 if motivo == "FUGA":
                     ws["motivo_fuga"] = "Fuga detectada durante el riego"
                 set_estado(ws_id, ws["estado"])
@@ -466,6 +479,37 @@ def orden_ws(ws_id, tipo, prod=None, **extra):
     return mensaje
 
 
+def _orden_clima(ws_id, alerta, clave):
+    tipo = "PARADA" if alerta else "RESTAURAR_CLIMA"
+    return cifrar(clave, ws_id, {"tipo": tipo, "ws_id": ws_id})   # sobre {"ws_id", "data"}
+
+
+def sincronizar_clima(prod):
+    """Aplica las alertas de API_Central y sincroniza los Engines autenticados."""
+    with ordenes_riego_lock:
+        with lock:
+            ordenes = []
+            for ws_id, control in get_controles_riego().items():
+                ws = estaciones.get(ws_id)
+                if ws is None or ws["estado"] == DESCONECTADA:
+                    continue
+                anterior = ws["estado"]
+                if anterior in (DISPONIBLE, FUERA_SERVICIO):
+                    nuevo = _estado_reposo(control)
+                    if anterior != nuevo:
+                        set_estado(ws_id, nuevo)
+                        ws["estado"] = nuevo
+                        log(f"CLIMA: {ws_id} {anterior} -> {nuevo}")
+                clave = control["clave_sim"]
+                if prod is not None and ws_id in conexiones and clave:
+                    # Se reenvía el estado para que lo reciba un Engine que acaba de conectarse.
+                    ordenes.append(_orden_clima(ws_id, control["alerta_clima"], clave))
+
+        entregas = [prod.send(TOPIC_ORDENES, orden) for orden in ordenes]
+        for entrega in entregas:
+            entrega.get(timeout=5)
+
+
 def bloquear_estacion(ws_id, prod=None, broker: str | None = None):
     """Bloquea la estación: la marca FUERA_SERVICIO y envía orden BLOQUEAR."""
     if not ws_id:
@@ -475,10 +519,11 @@ def bloquear_estacion(ws_id, prod=None, broker: str | None = None):
         if ws_id not in estaciones or estaciones[ws_id]["estado"] == DESCONECTADA:
             return False
         anterior = estaciones[ws_id]["estado"]
-        estaciones[ws_id]["estado"] = FUERA_SERVICIO
+        nuevo = FUGA if anterior == FUGA else FUERA_SERVICIO
+        estaciones[ws_id]["estado"] = nuevo
         estaciones[ws_id]["caudal"] = 0.0
-        set_estado(ws_id, FUERA_SERVICIO)
-        log(f"ORDEN CENTRAL: {ws_id} {anterior} -> {FUERA_SERVICIO}")
+        set_estado(ws_id, nuevo, bloqueo_manual=True)
+        log(f"ORDEN CENTRAL: {ws_id} {anterior} -> {nuevo}")
         imprimir_tabla()
 
     _emitir_con(prod, broker, {"tipo": "BLOQUEAR", "ws_id": ws_id})
@@ -486,19 +531,24 @@ def bloquear_estacion(ws_id, prod=None, broker: str | None = None):
 
 
 def activar_estacion(ws_id, prod=None, broker: str | None = None):
-    """Activa la estación: si estaba FUERA_SERVICIO vuelve a DISPONIBLE."""
+    """Retira el bloqueo manual y conserva las restricciones de clima y avería."""
     if not ws_id:
         return False
 
     with lock:
-        if ws_id not in estaciones or estaciones[ws_id]["estado"] != FUERA_SERVICIO:
+        if ws_id not in estaciones or estaciones[ws_id]["estado"] == DESCONECTADA:
+            return False
+        control = get_controles_riego(ws_id).get(ws_id, {})
+        if not control.get("bloqueo_manual"):
             return False
         ws = estaciones[ws_id]
-        ws["estado"] = DISPONIBLE
-        ws["volumen"] = 0.0
-        _limpiar_riego(ws)
-        set_estado(ws_id, DISPONIBLE)
-        log(f"ORDEN CENTRAL: {ws_id} {FUERA_SERVICIO} -> {DISPONIBLE}")
+        anterior = ws["estado"]
+        if anterior == FUERA_SERVICIO and not control.get("alerta_clima"):
+            ws["estado"] = DISPONIBLE
+            ws["volumen"] = 0.0
+            _limpiar_riego(ws)
+        set_estado(ws_id, ws["estado"], bloqueo_manual=False)
+        log(f"ORDEN CENTRAL: {ws_id} {anterior} -> {ws['estado']}")
         imprimir_tabla()
 
     _emitir_con(prod, broker, {"tipo": "ACTIVAR", "ws_id": ws_id})
@@ -528,34 +578,39 @@ def procesar_peticion(datos, prod=None, broker: str | None = None, desde_central
     elif not desde_central and not operario_existe(fo_id.lower()):
         motivo = "Operario no válido"
     else:
-        with lock:
-            if ws_id not in estaciones:
-                motivo = "La WS no existe"
-            elif estaciones[ws_id]["estado"] != DISPONIBLE:
-                motivo = f"WS en estado {estaciones[ws_id]['estado']}"
-            else:
-                motivo = None
-                ws = estaciones[ws_id]
-                ws["estado"] = REGANDO
-                ws["operario"] = fo_id
-                ws["inicio_riego"] = time.time()
-                ws["duracion"] = duracion
-                ws["volumen"] = 0.0
-                set_estado(ws_id, REGANDO)
-                log(f"PETICION AUTORIZADA: {fo_id} -> {ws_id} durante {duracion}s")
-                imprimir_tabla()
+        with ordenes_riego_lock:
+            with lock:
+                motivo, clave = _reservar_riego(ws_id, fo_id, duracion)
+            if motivo is None:
+                # La cancelación puede llegar antes del siguiente ciclo de sincronización.
+                clima = _orden_clima(ws_id, False, clave) if clave else None
+                _emitir_con(
+                    prod, broker, clima,
+                    {"tipo": "REGAR", "ws_id": ws_id, "duracion": duracion, "operario": fo_id},
+                    {"tipo": "AUTORIZADO", "fo_id": fo_id, "ws_id": ws_id, "duracion": duracion},
+                )
+                return True
 
-    if motivo is not None:
-        log(f"PETICION DENEGADA: {fo_id or '?'} -> {ws_id or '?'}: {motivo}")
-        _emitir_con(prod, broker, {"tipo": "DENEGADO", "fo_id": fo_id, "ws_id": ws_id, "motivo": motivo})
-        return False
+    log(f"PETICION DENEGADA: {fo_id or '?'} -> {ws_id or '?'}: {motivo}")
+    _emitir_con(prod, broker, {"tipo": "DENEGADO", "fo_id": fo_id, "ws_id": ws_id, "motivo": motivo})
+    return False
 
-    _emitir_con(
-        prod, broker,
-        {"tipo": "REGAR", "ws_id": ws_id, "duracion": duracion, "operario": fo_id},
-        {"tipo": "AUTORIZADO", "fo_id": fo_id, "ws_id": ws_id, "duracion": duracion},
-    )
-    return True
+
+def _reservar_riego(ws_id, fo_id, duracion):
+    ws = estaciones.get(ws_id)
+    if ws is None:
+        return "La WS no existe", None
+    control = get_controles_riego(ws_id).get(ws_id, {})
+    if control.get("alerta_clima"):
+        return "WS fuera de servicio por alerta climática", None
+    if ws["estado"] != DISPONIBLE:
+        return f"WS en estado {ws['estado']}", None
+
+    ws.update(estado=REGANDO, operario=fo_id, inicio_riego=time.time(), duracion=duracion, volumen=0.0)
+    set_estado(ws_id, REGANDO)
+    log(f"PETICION AUTORIZADA: {fo_id} -> {ws_id} durante {duracion}s")
+    imprimir_tabla()
+    return None, control.get("clave_sim")
 
 
 def ordenar(accion, ws_id, broker, duracion=0):
@@ -761,6 +816,7 @@ def publicar_estado_periodico(broker, pausa=2.0):
         try:
             if prod is None:
                 prod = productor(broker, max_block_ms=5000)
+            sincronizar_clima(prod)
             # .get(): espera la confirmación del broker (máx. 5 s) para saber si Kafka responde
             prod.send(TOPIC_ORDENES, _mensaje_estado_ws()).get(timeout=5)
             if info["kafka"] != "conectado":
@@ -793,6 +849,18 @@ def estado_panel():
     central = {**info, "monitores": monitores}
     foto = foto_estado(estaciones, lock, eventos, central, get_operarios(), volumen_por_ws())
     foto["operarios_conectados"] = [fo for fo in foto["operarios"] if fo["id"].lower() in conectados]
+    registro = {ws["id"]: ws for ws in get_estado_estaciones()}
+    lecturas = get_lecturas_clima()
+    for ws in foto["estaciones"]:
+        ws["lectura_clima"] = lecturas.get(ws["id"])
+        datos = registro.get(ws["id"], {})
+        for campo in ("registrada", "autenticada", "token_activo", "alerta_clima", "bloqueo_manual"):
+            ws[campo] = datos.get(campo, False)
+    foto["clima"] = get_alertas_clima(limite_historial=30)
+    foto["auditoria"] = [
+        {"fecha": evento["fecha"], "quien": evento["quien"], "accion": evento["accion"]}
+        for evento in get_auditoria(30)
+    ]
     return foto
 
 

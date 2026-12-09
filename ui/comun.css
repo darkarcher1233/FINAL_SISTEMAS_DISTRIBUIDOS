@@ -64,6 +64,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .pastilla { display: inline-block; padding: 2px 10px; border-radius: 99px; font-weight: 600; font-size: .9rem; white-space: nowrap; }
 .pastilla.neutra { background: var(--papel); border: 1px solid var(--linea); }
+.pastilla.clima-alerta { background: #fee9e5; color: #8b211b; }
+.pastilla.clima-ok { background: #e4f2e8; color: #205a36; }
+.pastilla.clima-pendiente { background: #fff0d6; color: #724719; }
+.tabla-desplazable { overflow-x: auto; }
+.tabla-datos { width: 100%; border-collapse: collapse; text-align: left; }
+.tabla-datos th, .tabla-datos td { border-bottom: 1px solid var(--linea); padding: 8px 12px 8px 0; }
+.tabla-datos thead th { color: var(--tenue); font-size: .86rem; font-weight: 600; }
+.tabla-datos :is(th, td):last-child { padding-right: 0; }
+.tabla-datos tbody tr:last-child > * { border-bottom: 0; }
 .progreso { height: 6px; background: var(--linea); border-radius: 3px; overflow: hidden; }
 .progreso i { display: block; height: 100%; background: var(--disponible); transition: width .8s linear; }
 

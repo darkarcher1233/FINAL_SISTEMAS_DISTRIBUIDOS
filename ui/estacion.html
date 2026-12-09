@@ -101,8 +101,10 @@ function textoEstado(d) {
   if (!d.con_monitor) return ['Averiada', `Sin monitor: el riego se corta y no se admiten riegos (ni manuales). Reintentando con ${d.monitor}`];
   switch (d.estado) {
     case 'FUGA': return ['Fuga', 'El sensor detecta una avería: el engine responde KO y el monitor avisa a CENTRAL'];
-    case 'FUERA_SERVICIO': return ['Out of Service', 'Bloqueada por CENTRAL: no acepta riegos'];
-    case 'REGANDO': return ['Regando', 'Electroválvula abierta'];
+    case 'FUERA_SERVICIO': return d.alerta_clima
+      ? ['Fuera de servicio por clima', 'Las solicitudes de riego quedan suspendidas hasta que se cancele la alerta']
+      : ['Out of Service', 'Bloqueada por CENTRAL: no acepta riegos'];
+    case 'REGANDO': return ['Regando', d.alerta_clima ? 'Fuera de servicio al terminar el riego' : 'Electroválvula abierta'];
     default: return ['Disponible', 'Electroválvula cerrada'];
   }
 }
@@ -115,10 +117,12 @@ function pintar(d) {
   $('#monitor').title = d.monitor;
   fijarHtml($('#kafka'), `<span class="punto ${d.kafka ? 'ok' : ''}"></span>${d.kafka ? 'conectado' : 'conectando'}`);
   fijarHtml($('#central'), d.central ? '<span class="punto ok"></span>conectada' : '<span class="punto mal"></span>Imposible conectar');
-  fijarHtml($('#bloqueo'), d.bloqueada ? '<span class="punto medio"></span>Out of Service' : '<span class="punto ok"></span>activa');
+  fijarHtml($('#bloqueo'), d.alerta_clima ? '<span class="punto"></span>Alerta climática'
+    : d.bloqueada ? '<span class="punto medio"></span>Out of Service' : '<span class="punto ok"></span>activa');
 
   const [titulo, texto] = textoEstado(d);
-  const clase = 'estado estado-' + (d.ws_id && d.con_monitor ? CLASE[d.estado] : 'desconectada');
+  const fueraPorClima = d.estado === 'FUERA_SERVICIO' && d.alerta_clima;
+  const clase = 'estado estado-' + (d.ws_id && d.con_monitor && !fueraPorClima ? CLASE[d.estado] : 'desconectada');
   const bloque = $('#estado');
   if (bloque.className !== clase) bloque.className = clase;
   fijarHtml(bloque, `<h2>${titulo}</h2><p>${esc(texto)}</p>`);
@@ -136,7 +140,7 @@ function pintar(d) {
   $('#b-fuga').textContent = d.averia ? 'Resolver avería' : 'Simular fuga';
   $('#b-fuga').className = d.averia ? 'boton' : 'boton peligro';
   $('#b-fuga').disabled = !d.ws_id;
-  $('#b-regar').disabled = !d.ws_id || !d.kafka || !d.central || !d.con_monitor;
+  $('#b-regar').disabled = !d.ws_id || !d.kafka || !d.central || !d.con_monitor || d.alerta_clima;
   pintarEventos($('#eventos'), d.eventos);
 }
 

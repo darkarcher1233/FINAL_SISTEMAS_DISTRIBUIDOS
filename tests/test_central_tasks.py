@@ -1,3 +1,6 @@
+from cryptography.fernet import Fernet
+
+from common.crypto_utils import descifrar
 from WM_Central import db
 from WM_Central.WM_Central import (
     alta_ws,
@@ -74,8 +77,17 @@ def test_registrar_ws_persists_station(tmp_path, monkeypatch):
     assert ("ws-new", "Parque", DISPONIBLE) in db.get_estaciones()
 
 
+def _dar_clave(ws_id):
+    """La WS entra en Central con su clave: así se le pueden enviar órdenes (van cifradas)."""
+    clave = Fernet.generate_key().decode()
+    db.registrar_ws(ws_id, "Prueba", "pw")
+    db.guardar_clave(ws_id, clave)
+    return clave
+
+
 def test_procesar_peticion_autoriza_riego():
     estaciones.clear()
+    clave = _dar_clave("ws-riego")
     estaciones["ws-riego"] = {
         "ubicacion": "Huerto",
         "estado": DISPONIBLE,
@@ -100,10 +112,12 @@ def test_procesar_peticion_autoriza_riego():
     ok = procesar_peticion({"tipo": "PETICION", "fo_id": "FO1", "ws_id": "ws-riego", "duracion": 30}, prod)
 
     assert ok is True
-    assert prod.messages[0][0] == "ordenes"
-    assert prod.messages[0][1]["tipo"] == "REGAR"
-    assert prod.messages[0][1]["ws_id"] == "ws-riego"
-    assert prod.messages[1][1]["tipo"] == "AUTORIZADO"
+    assert all(topic == "ordenes" for topic, _ in prod.messages)
+    # Órdenes a la WS cifradas (antes del REGAR va RESTAURAR_CLIMA); AUTORIZADO al FO, en claro
+    ordenes_ws = [descifrar(clave, m) for _, m in prod.messages if "data" in m]
+    assert [o["tipo"] for o in ordenes_ws] == ["RESTAURAR_CLIMA", "REGAR"]
+    assert ordenes_ws[-1]["ws_id"] == "ws-riego"
+    assert prod.messages[-1][1]["tipo"] == "AUTORIZADO"
 
 
 def test_bloquear_estacion_marks_station_out_of_service():
@@ -202,6 +216,7 @@ def test_riego_ordenado_desde_central_no_necesita_operario_de_la_bd():
     estaciones.clear()
     estaciones["ws-c"] = {"ubicacion": "Plaza", "estado": DISPONIBLE, "caudal": 0.0,
                           "volumen": 0.0, "operario": None}
+    clave = _dar_clave("ws-c")
 
     class DummyProducer:
         def __init__(self):
@@ -219,7 +234,7 @@ def test_riego_ordenado_desde_central_no_necesita_operario_de_la_bd():
 
     assert ok is True
     assert estaciones["ws-c"]["estado"] == REGANDO
-    assert prod.messages[0][1]["tipo"] == "REGAR"
+    assert [descifrar(clave, m)["tipo"] for _, m in prod.messages if "data" in m][-1] == "REGAR"
 
 
 def test_fin_por_fuga_deja_la_ws_en_fuga_aunque_el_monitor_avise_despues():

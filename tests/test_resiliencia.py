@@ -9,7 +9,9 @@ import threading
 import time
 
 import pytest
+from cryptography.fernet import Fernet
 
+from common.crypto_utils import descifrar
 from WM_Central import WM_Central as C
 from WM_Central import db
 from WM_FO import WM_FO as F
@@ -130,6 +132,8 @@ def test_engine_recupera_lo_regado_y_envia_el_fin(tmp_path, monkeypatch):
     datos.mkdir()
     monkeypatch.setattr(E, "DATOS_DIR", str(datos))
     monkeypatch.setattr(E, "ws_id", "WSD")
+    clave = Fernet.generate_key().decode()
+    monkeypatch.setattr(E, "clave", clave)   # sin clave el FIN esperaría (y reintentaría) a tenerla
     monkeypatch.setattr(E, "productor_engine", lambda broker: prod)
 
     class HiloSincrono:   # ejecuta el hilo en el momento, para poder comprobar el resultado
@@ -146,8 +150,9 @@ def test_engine_recupera_lo_regado_y_envia_el_fin(tmp_path, monkeypatch):
 
     E.recuperar_riego_interrumpido("x:1")
 
-    assert prod.mensajes == [("telemetria", {"tipo": "FIN", "ws_id": "WSD", "operario": "FO1",
-                                             "volumen": 6.789, "duracion": 20.0, "motivo": "AVERIA"})]
+    assert [topic for topic, _ in prod.mensajes] == ["telemetria"]
+    assert descifrar(clave, prod.mensajes[0][1]) == {"tipo": "FIN", "ws_id": "WSD", "operario": "FO1",
+                                                     "volumen": 6.789, "duracion": 20.0, "motivo": "AVERIA"}
     assert os.listdir(datos) == []   # ni riego en curso ni FIN pendiente
 
 
@@ -210,10 +215,15 @@ def test_peticion_reciente_se_procesa_normal():
     C.estaciones["WSG"] = {"ubicacion": "Parque", "estado": C.DISPONIBLE, "caudal": 0.0, "volumen": 0.0,
                            "operario": None, "inicio_riego": None, "duracion": 0,
                            "ultimo_riego": None, "motivo_fuga": None}
+    clave = Fernet.generate_key().decode()
+    db.registrar_ws("WSG", "Parque", "pw")
+    db.guardar_clave("WSG", clave)   # la WS está autenticada: las órdenes le llegan cifradas
     prod = ProductorFalso()
 
     ok = C.procesar_peticion_kafka({"tipo": "PETICION", "fo_id": "FO1", "ws_id": "WSG", "duracion": 10},
                                    time.time() * 1000, prod=prod)
 
     assert ok is True
-    assert prod.tipos() == ["REGAR", "AUTORIZADO"]
+    # Órdenes a la WS en sobres cifrados (RESTAURAR_CLIMA y REGAR); AUTORIZADO al FO, en claro
+    assert prod.tipos() == [None, None, "AUTORIZADO"]
+    assert [descifrar(clave, m)["tipo"] for _, m in prod.mensajes[:2]] == ["RESTAURAR_CLIMA", "REGAR"]
