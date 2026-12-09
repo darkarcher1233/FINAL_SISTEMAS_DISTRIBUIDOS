@@ -43,7 +43,11 @@ from datetime import datetime
 
 from WM_Central.db import (
     crear_tablas,
+    get_alertas_clima,
+    get_auditoria,
     get_estaciones,
+    get_estado_estaciones,
+    get_lecturas_clima,
     get_operarios,
     guardar_estacion,
     guardar_operario,
@@ -718,6 +722,18 @@ def estado_panel():
     central = {**info, "monitores": monitores}
     foto = foto_estado(estaciones, lock, eventos, central, get_operarios(), volumen_por_ws())
     foto["operarios_conectados"] = [fo for fo in foto["operarios"] if fo["id"].lower() in conectados]
+    registro = {ws["id"]: ws for ws in get_estado_estaciones()}
+    lecturas = get_lecturas_clima()
+    for ws in foto["estaciones"]:
+        ws["lectura_clima"] = lecturas.get(ws["id"])
+        datos = registro.get(ws["id"], {})
+        for campo in ("registrada", "autenticada", "token_activo", "alerta_clima"):
+            ws[campo] = datos.get(campo, False)
+    foto["clima"] = get_alertas_clima(limite_historial=30)
+    foto["auditoria"] = [
+        {"fecha": evento["fecha"], "quien": evento["quien"], "accion": evento["accion"]}
+        for evento in get_auditoria(30)
+    ]
     return foto
 
 

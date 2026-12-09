@@ -85,6 +85,25 @@ def create_app():
             return jsonify(error="n debe ser un entero positivo válido."), 400
         return jsonify(db.get_auditoria(limite))
 
+    @app.put("/api/lectura-clima/<ws_id>")
+    def lectura_clima(ws_id):
+        lectura = request.get_json(silent=True)
+        if not isinstance(lectura, dict):
+            return jsonify(error="Se esperaba un objeto JSON."), 400
+        ciudad, condicion = lectura.get("ciudad"), lectura.get("condicion")
+        temp, alerta = lectura.get("temp"), lectura.get("alerta")
+        try:
+            valido = type(temp) in (float, int) and math.isfinite(temp)
+        except OverflowError:
+            valido = False
+        if not valido or not isinstance(alerta, bool):
+            return jsonify(error="Temperatura o estado de alerta inválidos."), 400
+        if not all(isinstance(valor, str) and valor.strip() for valor in (ciudad, condicion)):
+            return jsonify(error="Ciudad y condición deben ser textos no vacíos."), 400
+        if not db.guardar_lectura_clima(ws_id, ciudad.strip(), float(temp), condicion.strip(), alerta):
+            return jsonify(error="Estación no encontrada."), 404
+        return jsonify(ws_id=ws_id, ok=True)
+
     @app.put("/api/clima/<ws_id>")
     def clima(ws_id):
         lectura = request.get_json(silent=True)

@@ -27,6 +27,19 @@
 .ws .id { font-size: 1.4rem; font-weight: 750; }
 .ws .est { font-weight: 600; }
 .ws .datos { margin-top: auto; font-size: .92rem; }
+ .ws .clima-alerta { align-self: flex-start; margin: 3px 0; }
+.ws .clima-lectura { display: block; margin: 7px 0; padding: 6px 8px; border-radius: 4px; background: rgba(0,0,0,.18); color: inherit; }
+.ws.estado-desconectada .clima-lectura, .ws.estado-fuera .clima-lectura { background: rgba(255,255,255,.55); }
+.ws .clima-lectura small { display: block; }
+.ws .clima-lectura .temperatura { font-size: 1.18rem; font-weight: 750; }
+#alertas { scroll-margin-top: 16px; }
+.alertas-activas { list-style: none; padding: 0; margin: 0 0 14px; }
+.alertas-activas li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; border-left: 3px solid var(--fuga); background: #fff5f3; padding: 8px 12px; margin-bottom: 6px; border-radius: var(--radio); }
+.alertas-activas li span:first-child { overflow-wrap: anywhere; }
+#alertas details { border-top: 1px solid var(--linea); padding-top: 12px; }
+#alertas summary, #auditoria summary { cursor: pointer; font-weight: 600; }
+#auditoria time { white-space: nowrap; }
+.operarios small { display: block; padding-left: 1em; }
 .ws[aria-pressed="true"] { outline: 3px solid var(--tinta); outline-offset: 3px; }
 .vacio { padding: 28px; border: 1px dashed var(--linea); border-radius: var(--radio); color: var(--tenue); max-width: 60ch; }
 #detalle .ficha { margin: 12px 0 14px; }
@@ -56,10 +69,35 @@ details.bloque summary { cursor: pointer; font-weight: 600; }
 <main class="rejilla">
   <div class="izquierda">
     <section id="red" aria-label="Estaciones de riego por parque"></section>
+    <section class="bloque" id="alertas" aria-labelledby="t-alertas">
+      <h2 id="t-alertas">Alertas meteorológicas</h2>
+      <p class="tenue" id="estado-alertas" role="status">Cargando alertas…</p>
+      <ul class="alertas-activas" id="alertas-activas" aria-label="Alertas activas"></ul>
+      <details>
+        <summary>Historial de alertas</summary>
+        <p class="tenue" id="sin-historial" hidden>Todavía no hay avisos registrados.</p>
+        <div class="tabla-desplazable" id="tabla-clima" role="region" aria-label="Historial de alertas" tabindex="0" hidden>
+          <table class="tabla-datos">
+            <thead><tr><th scope="col">Fecha</th><th scope="col">Estación</th><th scope="col">Ciudad</th><th scope="col">Temperatura</th><th scope="col">Aviso</th></tr></thead>
+            <tbody id="historial-clima"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
     <section class="bloque registro" aria-labelledby="t-eventos">
       <h2 id="t-eventos">Registro de eventos</h2>
       <ol id="eventos"></ol>
     </section>
+    <details class="bloque" id="auditoria">
+      <summary>Auditoría</summary>
+      <p class="tenue" id="sin-auditoria" hidden>Todavía no hay entradas de auditoría.</p>
+      <div class="tabla-desplazable" id="tabla-auditoria" role="region" aria-label="Entradas de auditoría" tabindex="0" hidden>
+        <table class="tabla-datos">
+          <thead><tr><th scope="col">Fecha</th><th scope="col">Quién</th><th scope="col">Acción</th></tr></thead>
+          <tbody id="filas-auditoria"></tbody>
+        </table>
+      </div>
+    </details>
   </div>
 
   <aside class="lateral">
@@ -95,7 +133,7 @@ details.bloque summary { cursor: pointer; font-weight: 600; }
     </details>
 
     <details class="bloque">
-      <summary>Operarios dados de alta</summary>
+      <summary>Operarios <span class="tenue" id="fo-resumen"></span></summary>
       <ul class="operarios" id="operarios"></ul>
       <form class="alta" id="form-alta">
         <input id="alta-id" placeholder="Id, p. ej. FO4" required aria-label="Id del operario">
@@ -110,7 +148,7 @@ details.bloque summary { cursor: pointer; font-weight: 600; }
 <script>
 const COLOR = {DISPONIBLE: 'var(--disponible)', REGANDO: 'linear-gradient(90deg, var(--disponible) 50%, var(--regando-oscuro) 50%)',
                FUGA: 'var(--fuga)', FUERA_SERVICIO: 'var(--fuera)', DESCONECTADA: 'var(--desconectada)'};
-let datos = null, seleccion = null, firmaRed = '';
+let datos = null, seleccion = null, firmaRed = '', avisosPorWs = new Map();
 const fichas = new Map();
 
 function textoFicha(e) {
@@ -142,7 +180,9 @@ function pintarRed() {
       const n = parques.get(p).length;
       return `<section class="parque"><h2>${esc(p)}<span>${n} ${n === 1 ? 'estación' : 'estaciones'}</span></h2>
         <div class="muro">${parques.get(p).map(e => `<button class="ws" data-id="${esc(e.id)}" aria-pressed="false">
-          <span class="id">${esc(e.id)}</span><span class="est"></span><span class="datos"></span></button>`).join('')}</div></section>`;
+          <span class="id">${esc(e.id)}</span><span class="est"></span>
+          <span class="pastilla clima-alerta" hidden>Alerta climática</span>
+          <span class="clima-lectura"></span><span class="datos"></span></button>`).join('')}</div></section>`;
     }).join(''));
     red.querySelectorAll('.ws').forEach(b => {
       fichas.set(b.dataset.id, b);
@@ -154,8 +194,19 @@ function pintarRed() {
     const clase = 'ws estado-' + CLASE[e.estado];
     if (b.className !== clase) b.className = clase;
     b.setAttribute('aria-pressed', String(e.id === seleccion));
-    b.setAttribute('aria-label', `${e.id}, ${ETIQUETA[e.estado]}`);
+    b.setAttribute('aria-label', `${e.id}, ${ETIQUETA[e.estado]}${e.alerta_clima ? ', alerta climática' : ''}`);
+    b.querySelector('.clima-alerta').hidden = !e.alerta_clima;
     b.querySelector('.est').textContent = ETIQUETA[e.estado];
+    const clima = e.lectura_clima;
+    const fecha = clima ? Date.parse(clima.fecha) : NaN;
+    const reciente = Number.isFinite(fecha) && Date.now() - fecha < 30000;
+    const condiciones = {Clear: 'Despejado', Clouds: 'Nuboso', Rain: 'Lluvia', Drizzle: 'Llovizna',
+                         Snow: 'Nieve', Thunderstorm: 'Tormenta', Mist: 'Bruma', Fog: 'Niebla'};
+    const condicion = clima ? (condiciones[clima.condicion] || clima.condicion) : '';
+    fijarHtml(b.querySelector('.clima-lectura'), clima
+      ? `<span class="temperatura">${num(clima.temp)} °C</span> · ${esc(condicion)}
+         <small>${esc(clima.ciudad)} · ${reciente ? (clima.alerta ? 'Alerta meteorológica' : 'Sin alerta') : 'Lectura desactualizada'}</small>`
+      : 'Sin lectura meteorológica');
     fijarHtml(b.querySelector('.datos'), textoFicha(e));
   }
 }
@@ -165,6 +216,14 @@ function pintarDetalle() {
   $('#acciones-ws').hidden = !e;
   if (!e) { fijarHtml($('#detalle'), '<p class="tenue">Selecciona una estación para ver su detalle y darle órdenes.</p>'); return; }
   const filas = [['Ubicación', esc(e.ubicacion)]];
+  if (typeof e.registrada === 'boolean') {
+    filas.push(['Registro', e.registrada ? 'Dada de alta' : 'Pendiente'],
+               ['Autenticación', e.autenticada ? 'Confirmada' : 'Pendiente'],
+               ['Clave simétrica', e.token_activo ? 'Activa' : 'Sin clave activa'],
+               ['Clima', e.alerta_clima ? '<span class="pastilla clima-alerta">Alerta activa</span>' : 'Sin alerta activa']);
+  }
+  const aviso = avisosPorWs.get(e.id);
+  if (aviso) filas.push(['Último aviso recibido', `${esc(aviso.ciudad)} · ${num(aviso.temp)} °C · ${fechaRegistro(aviso.fecha)}`]);
   if (e.estado !== 'DESCONECTADA') filas.push(['Caudal', `${num(e.caudal)} L/min`]);
   if (e.estado === 'REGANDO') {
     filas.push(['Suministrado', `${num(e.volumen)} L`], ['Operario', esc(e.operario)],
@@ -180,6 +239,37 @@ function pintarDetalle() {
   $('#b-activar').disabled = !e.bloqueada;
 }
 
+function fechaRegistro(valor) {
+  if (!valor) return '—';
+  const fecha = new Date(valor);
+  return Number.isNaN(fecha.getTime()) ? esc(valor) : `<time datetime="${esc(valor)}">${fecha.toLocaleString('es-ES')}</time>`;
+}
+
+function pintarClima(clima) {
+  const {activas = [], historial = []} = clima || {};
+  avisosPorWs = new Map();
+  for (const aviso of [...activas, ...historial]) {
+    if (!avisosPorWs.has(aviso.ws_id)) avisosPorWs.set(aviso.ws_id, aviso);
+  }
+  const total = activas.length;
+  fijarHtml($('#estado-alertas'), total ? `${total} ${total === 1 ? 'estación en alerta' : 'estaciones en alerta'}` : 'Sin alertas activas.');
+  fijarHtml($('#alertas-activas'), activas.map(a => `<li>
+    <span><b>${esc(a.ws_id)}</b> · ${esc(a.ciudad)}<br><small class="tenue">${fechaRegistro(a.fecha)}${a.lluvia ? ' · Lluvia' : ''}</small></span>
+    <span class="pastilla clima-alerta">${num(a.temp)} °C</span></li>`).join(''));
+  $('#sin-historial').hidden = historial.length > 0;
+  $('#tabla-clima').hidden = !historial.length;
+  fijarHtml($('#historial-clima'), historial.map(a => `<tr>
+    <td>${fechaRegistro(a.fecha)}</td><th scope="row">${esc(a.ws_id)}</th><td>${esc(a.ciudad)}</td><td>${num(a.temp)} °C</td>
+    <td><span class="pastilla clima-${a.alerta ? 'alerta' : 'ok'}">${a.alerta ? 'Alerta' : 'Cancelación'}</span></td></tr>`).join(''));
+}
+
+function pintarAuditoria(eventos) {
+  $('#sin-auditoria').hidden = eventos.length > 0;
+  $('#tabla-auditoria').hidden = !eventos.length;
+  fijarHtml($('#filas-auditoria'), eventos.map(e => `<tr>
+    <td>${fechaRegistro(e.fecha)}</td><td>${esc(e.quien || '—')}</td><td>${esc(e.accion || '—')}</td></tr>`).join(''));
+}
+
 function pintar(d) {
   datos = d;
   const c = d.central;
@@ -191,10 +281,16 @@ function pintar(d) {
   $('#uptime').textContent = duracion(d.ahora - c.inicio);
   fijarHtml($('#recuento'), Object.keys(ETIQUETA).map(k =>
     `<li><span class="muestra" style="background:${COLOR[k]}"></span><b>${d.recuento[k] || 0}</b>${ETIQUETA[k]}</li>`).join(''));
+  pintarClima(d.clima);
   pintarRed();
   pintarDetalle();
   pintarEventos($('#eventos'), d.eventos);
-  fijarHtml($('#operarios'), d.operarios.map(o => `<li>${esc(o.id)} <span class="tenue">${esc(o.nombre)}</span></li>`).join(''));
+  pintarAuditoria(d.auditoria || []);
+  const conectados = new Set((d.operarios_conectados || []).map(o => o.id));
+  $('#fo-resumen').textContent = `· ${conectados.size} en línea`;
+  fijarHtml($('#operarios'), d.operarios.map(o => `<li>
+    <span class="punto ${conectados.has(o.id) ? 'ok' : ''}"></span><b>${esc(o.id)}</b> ${esc(o.nombre)}
+    <small class="tenue">${conectados.has(o.id) ? 'En línea' : 'Sin conexión'}</small></li>`).join(''));
 }
 
 const refrescar = sondear('/api/estado', pintar, 'CENTRAL');

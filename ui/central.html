@@ -68,6 +68,7 @@ nav h2:first-child { margin-top: 0; }
 <script src="/comun.js"></script>
 <script>
 const PUNTO = {DISPONIBLE: 'ok', REGANDO: 'regando', FUGA: 'mal', FUERA_SERVICIO: 'medio', DESCONECTADA: ''};
+const VISTA_CLIMA = Symbol();
 let seleccion = null;
 
 function item(attrs, titulo, sub, clase, texto, actual) {
@@ -80,13 +81,17 @@ function pintar(d) {
   const [kc, kt] = c.kafka === 'conectado' ? ['ok', 'disponible'] : c.kafka === 'conectando' ? ['medio', 'conectando'] : ['mal', 'no responde'];
   fijarHtml($('#kafka'), `<p><b>Kafka</b> <span class="tenue">${esc(c.broker)}</span></p><p><span class="punto ${kc}"></span>${kt}</p>`);
 
+  const conectados = new Set((d.operarios_conectados || []).map(o => o.id));
   fijarHtml($('#nav'), `<h2>CENTRAL</h2>` +
     item('data-central', 'CENTRAL', 'Panel y servidor de sockets', 'ok', 'en marcha', !seleccion) +
+    item('data-clima', 'Alertas meteorológicas', 'Avisos e historial', d.clima?.activas.length ? 'mal' : '',
+         String(d.clima?.activas.length || 0), seleccion === VISTA_CLIMA) +
     `<h2>Estaciones</h2>` + (d.estaciones.map(e =>
-      item(`data-ws="${esc(e.id)}"`, e.id, e.ubicacion, PUNTO[e.estado] ?? '', ETIQUETA[e.estado] || e.estado, e.id === seleccion)).join('')
+      item(`data-ws="${esc(e.id)}"`, e.id, e.alerta_clima ? e.ubicacion + ' · Alerta climática' : e.ubicacion, PUNTO[e.estado] ?? '', ETIQUETA[e.estado] || e.estado, e.id === seleccion)).join('')
       || '<p class="tenue">Ninguna todavía.</p>') +
     `<h2>Operarios</h2>` + (d.operarios.map(o =>
-      `<div class="item" style="cursor:default"><span><b>${esc(o.id)}</b><small>${esc(o.nombre)}</small></span></div>`).join('')
+      `<div class="item" style="cursor:default"><span><b>${esc(o.id)}</b><small>${esc(o.nombre)}</small></span>
+        <span class="estado"><span class="punto ${conectados.has(o.id) ? 'ok' : ''}"></span>${conectados.has(o.id) ? 'En línea' : 'Sin conexión'}</span></div>`).join('')
       || '<p class="tenue">Ninguno todavía.</p>'));
 
   fijarHtml($('#cabecera'), `<div><h2>CENTRAL</h2><p>Sockets en el puerto ${esc(c.puerto_sockets)}, panel en el ${esc(location.port || 80)} · ${esc(c.monitores)} monitores conectados · en marcha ${esc(duracion(d.ahora - c.inicio))}</p></div>`);
@@ -99,13 +104,16 @@ function pintar(d) {
 
 // Clic en una estación de la barra = seleccionarla en el panel de dentro (mismo origen)
 document.addEventListener('click', ev => {
-  const b = ev.target.closest('.item[data-ws], .item[data-central]');
+  const b = ev.target.closest('.item[data-ws], .item[data-central], .item[data-clima]');
   if (!b) return;
   const doc = $('#marco').contentDocument;
   if (b.dataset.ws) {
     seleccion = b.dataset.ws;
     const ficha = doc && doc.querySelector(`.ws[data-id="${CSS.escape(seleccion)}"]`);
     if (ficha) { ficha.click(); ficha.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+  } else if (b.hasAttribute('data-clima')) {
+    seleccion = VISTA_CLIMA;
+    doc?.getElementById('alertas')?.scrollIntoView({block: 'start'});
   } else {
     seleccion = null;
     doc && doc.scrollingElement && doc.scrollingElement.scrollTo({top: 0, behavior: 'smooth'});

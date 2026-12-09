@@ -71,6 +71,8 @@ python -m WM_W.WM_W
 ```
 
 El módulo consulta OpenWeather cada 4 segundos e imprime la temperatura y el estado de cada estación.
+Abre `http://localhost:8400` (o la dirección que imprime WM_W) para ver las lecturas,
+el clima y los avisos confirmados por Central. Puedes configurar el puerto con `WEB_PORT`.
 Arranca API_Central con las estaciones dadas de alta. WM_W se conecta a `http://127.0.0.1:5000`
 por defecto. Si la API está en otra máquina, usa `--api-central URL` o la variable
 de entorno `API_CENTRAL_URL`.
@@ -108,7 +110,8 @@ Cada módulo tiene su consola **y** su pantalla web (solo librería estándar: `
 
 | Módulo | Pantalla | Qué se hace |
 |---|---|---|
-| Central | `http://<IP_EC2>:8080` | WS por parque con su estado; regar / bloquear / activar una o todas; alta de WS y de operarios; registro de eventos |
+| Central | `http://<IP_EC2>:8080` | Estaciones por parque, riegos en curso, operarios conectados, alertas climáticas e historial, auditoría y órdenes de riego |
+| Oficina meteorológica | `http://localhost:8400` | Temperatura, condición y estado por estación, con confirmación de los avisos de Central |
 | Monitor | `:8100`, `:8101`… | Salud del Engine y conexión con Central |
 | Engine | `:8200`, `:8201`… | Caudal y volumen en vivo; pedir riego a Central; parar; simular fuga |
 | FO | `:8300`, `:8301`… | WS disponibles; pedir riego; fichero de peticiones; telemetría y resumen |

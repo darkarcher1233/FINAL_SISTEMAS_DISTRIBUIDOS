@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oficina meteorológica – WaterManagement</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;750&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/comun.css">
+<style>
+main { max-width: 1280px; margin: auto; padding: 28px var(--margen) 48px; }
+.resumen-clima { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 0 0 28px; }
+.resumen-clima > div { background: var(--superficie); border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 16px; }
+.resumen-clima dt { color: var(--tenue); }
+.resumen-clima dd { font-size: 1.65rem; font-weight: 750; margin: 2px 0 0; }
+#titulo-estaciones { margin-bottom: 12px; font-size: 1.2rem; }
+.estaciones-clima { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr)); gap: 14px; }
+.estacion-clima { border-top: 3px solid var(--linea); min-width: 0; }
+.estacion-clima[data-estado="alerta"] { border-top-color: var(--fuga); }
+.estacion-clima[data-estado="ok"] { border-top-color: var(--disponible); }
+.estacion-clima[data-estado="error"] { border-top-color: var(--fuera); }
+.cabecera-estacion { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; }
+.cabecera-estacion h3 { font-size: 1.15rem; overflow-wrap: anywhere; }
+.ciudad { overflow-wrap: anywhere; }
+.lectura { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 16px 0; }
+.temperatura { font-size: 2rem; font-weight: 750; line-height: 1; }
+.confirmacion { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--linea); }
+.confirmacion dt { color: var(--tenue); font-size: .86rem; }
+.confirmacion dd { margin: 3px 0 0; font-weight: 600; }
+.error-config { border-left: 3px solid var(--fuga); margin: 0 0 18px; }
+</style>
+</head>
+<body>
+<header class="cabecera">
+  <div class="marca">
+    <h1>Oficina meteorológica</h1>
+    <p>WaterManagement · WM_W</p>
+  </div>
+  <dl class="sistema">
+    <div><dt>Fuente</dt><dd>OpenWeather</dd></div>
+    <div><dt>Última consulta</dt><dd id="actualizada">—</dd></div>
+  </dl>
+</header>
+<main>
+  <p class="bloque error-config" id="error-config" role="status" hidden></p>
+  <dl class="resumen-clima">
+    <div><dt>Estaciones</dt><dd id="total">—</dd></div>
+    <div><dt>Sin alerta</dt><dd id="normales">—</dd></div>
+    <div><dt>En alerta</dt><dd id="activas">—</dd></div>
+    <div><dt>Sin lectura</dt><dd id="errores">—</dd></div>
+  </dl>
+  <section aria-labelledby="titulo-estaciones">
+    <h2 id="titulo-estaciones">Lecturas por estación</h2>
+    <p class="bloque tenue" id="sin-lecturas">Esperando la primera consulta de OpenWeather…</p>
+    <div class="estaciones-clima" id="estaciones"></div>
+  </section>
+</main>
+<script src="/comun.js"></script>
+<script>
+const CONDICIONES = {
+  Clear: 'Despejado', Clouds: 'Nuboso', Rain: 'Lluvia', Drizzle: 'Llovizna',
+  Snow: 'Nieve', Thunderstorm: 'Tormenta', Mist: 'Bruma', Fog: 'Niebla',
+  Haze: 'Calima', Smoke: 'Humo', Dust: 'Polvo', Sand: 'Arena',
+  Ash: 'Ceniza', Squall: 'Chubasco fuerte', Tornado: 'Tornado',
+};
+
+function mostrarConfirmacion(e) {
+  if (typeof e.alerta === 'boolean' && e.alerta !== e.confirmada) {
+    return e.alerta ? 'Alerta pendiente de confirmar' : 'Estado OK pendiente de confirmar';
+  }
+  if (typeof e.confirmada !== 'boolean') return 'Sin confirmación';
+  return e.confirmada ? 'Alerta activa en Central' : 'Sin alerta en Central';
+}
+
+function fichaMeteorologica(e) {
+  const estado = e.error ? 'error' : e.alerta ? 'alerta' : 'ok';
+  const estilo = e.error ? 'pendiente' : estado;
+  const texto = e.error ? 'Sin lectura' : e.alerta ? 'Alerta' : 'OK';
+  return `<article class="bloque estacion-clima" data-estado="${estado}">
+    <div class="cabecera-estacion"><h3>${esc(e.id)}</h3><span class="pastilla clima-${estilo}">${texto}</span></div>
+    <div class="ciudad tenue">${esc(e.ciudad)}</div>
+    <div class="lectura">${e.error ? `<span>${esc(e.error)}</span>`
+      : `<span class="temperatura">${num(e.temp)} °C</span><span>${esc(CONDICIONES[e.condicion] ?? e.condicion)}</span>`}</div>
+    <dl class="confirmacion"><dt>API_Central</dt><dd>${mostrarConfirmacion(e)}</dd></dl>
+  </article>`;
+}
+
+function pintar(d) {
+  const error = $('#error-config');
+  error.hidden = !d.error;
+  if (error.textContent !== (d.error || '')) error.textContent = d.error || '';
+  $('#actualizada').textContent = d.actualizada ? hora(d.actualizada) : '—';
+  $('#sin-lecturas').hidden = Boolean(d.actualizada || d.error);
+  $('#total').textContent = d.actualizada ? d.estaciones.length : '—';
+  $('#normales').textContent = d.actualizada ? d.estaciones.filter(e => e.alerta === false).length : '—';
+  $('#activas').textContent = d.actualizada ? d.estaciones.filter(e => e.alerta === true).length : '—';
+  $('#errores').textContent = d.actualizada ? d.estaciones.filter(e => e.error).length : '—';
+  fijarHtml($('#estaciones'), d.estaciones.map(fichaMeteorologica).join(''));
+}
+
+sondear('/api/estado', pintar, 'WM_W');
+</script>
+</body>
+</html>
