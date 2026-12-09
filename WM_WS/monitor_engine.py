@@ -8,13 +8,15 @@ QUÉ HACE
         1. Abre un socket servidor en <puerto> y espera a que se conecte WM_WS_E.
         2. Nada más conectarse, le envía  ID#<ws_id>#<ubicacion>  (el Engine recibe su ID
            del Monitor, tal como pide el enunciado; la ubicación es para su pantalla).
-        3. Bucle cada 1 s: envía  HC  y espera la respuesta con sock.settimeout(2)
+        3. Si Central ha dado una clave nueva (monitor_central.clave), envía  CLAVE#<clave>
+           (sin respuesta). Así el Engine la recibe aunque se conecte antes o después del REG.
+        4. Bucle cada 1 s: envía  HC  y espera la respuesta con sock.settimeout(2)
              - Respuesta KO                              -> notificar_fuga()
              - Timeout o socket cerrado (Engine caído)   -> notificar_fuga() y se vuelve a
                esperar a que el Engine se conecte otra vez
              - Vuelve a responder OK                     -> notificar_resuelta()
            IMPORTANTE: se avisa solo al CAMBIAR de estado (OK->KO o KO->OK), no cada segundo.
-        4. Imprime por pantalla:  Engine: OK  /  Engine: KO
+        5. Imprime por pantalla:  Engine: OK  /  Engine: KO
   - estado: dict para la pantalla web del Monitor (salud, motivo, Engine conectado)
 
 DEPENDENCIA: from WM_WS.monitor_central import notificar_fuga, notificar_resuelta   (de Abde)
@@ -55,9 +57,15 @@ def _pasar_a_ok():
 
 
 def _vigilar(conn):
-   """Health check cada segundo mientras el Engine siga conectado."""
+   """Health check cada segundo mientras el Engine siga conectado.
+   Antes de cada HC, si Central ha dado una clave nueva, se la pasa al Engine: CLAVE#<clave>."""
+   clave_enviada = None   # Engine recién conectado: todavía no tiene clave
    while True:
       try:
+         clave = monitor_central.clave
+         if clave is not None and clave != clave_enviada:
+            common.sockets_utils.enviar(conn, f"CLAVE#{clave}")   # el Engine no responde a CLAVE
+            clave_enviada = clave
          common.sockets_utils.enviar(conn, "HC")
          respuesta = common.sockets_utils.recibir(conn)
       except (OSError, ValueError):  # timeout, conexión cortada o cabecera rota
