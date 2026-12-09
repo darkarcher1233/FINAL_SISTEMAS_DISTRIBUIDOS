@@ -30,6 +30,13 @@ SEMANA 3 (Tarjetas: "flujo de activación de riego" + "menú de órdenes")
   - Menú (punto 11 del enunciado): iniciar riego / bloquear / activar, a una WS o a todas (ALL)
     -> también desde el panel web (WM_Central/panel.py + ui/panel.html)
 
+RELEASE 2 · CIFRADO (common/crypto_utils.py)
+  - Lo que manda el Engine llega en un sobre {"ws_id", "data"} cifrado con la clave de esa WS
+    (la de la BD, clave_sim). abrir_sobre() lo descifra antes de procesarlo.
+  - 'telemetria': solo se aceptan sobres. 'peticiones': sobre = petición de la propia WS;
+    en claro = petición de un FO (los FO no cifran, lo dice el enunciado).
+  - Lo que no se puede descifrar se descarta y se avisa en el log.
+
 ESTADOS: DISPONIBLE · REGANDO · FUGA · FUERA_SERVICIO · DESCONECTADA
 MENSAJES: docs/PROTOCOLO.md
 -------------------------------------------------------------------------------
@@ -67,6 +74,7 @@ from common.kafka_utils import (
     crear_topics,
     productor,
 )
+from common.crypto_utils import descifrar
 from common.sockets_utils import enviar, recibir
 from common.web import Registro
 
@@ -601,11 +609,33 @@ def asegurar_topics(broker):
             time.sleep(REINTENTO_KAFKA)
 
 
+def abrir_sobre(datos, topic):
+    """Descifra un sobre {"ws_id", "data"} con la clave de esa WS guardada en la BD.
+    Devuelve el mensaje o None (y lo avisa) si no se puede confiar en él."""
+    ws_id = datos.get("ws_id")
+    ws = get_ws(ws_id) if isinstance(ws_id, str) else None
+    clave = ws["clave_sim"] if ws is not None else None
+    mensaje = descifrar(clave, datos)
+    if mensaje is None:
+        log(f"AVISO: mensaje de '{topic}' descartado: no se puede descifrar (WS {ws_id!r})", "AVISO")
+    return mensaje
+
+
+def _telemetria_cifrada(datos, prod):
+    """En 'telemetria' solo escriben las WS: todo tiene que llegar cifrado."""
+    if "data" not in datos:
+        log(f"AVISO: mensaje de 'telemetria' sin cifrar descartado (WS {datos.get('ws_id')!r})", "AVISO")
+        return
+    mensaje = abrir_sobre(datos, TOPIC_TELEMETRIA)
+    if mensaje is not None:
+        procesar_telemetria(mensaje, prod=prod)
+
+
 def consumir_telemetria(broker):
     """Hilo consumidor del topic 'telemetria' de Kafka."""
     prod = productor(broker)
     _consumir(broker, TOPIC_TELEMETRIA, "central_telemetria",
-              lambda datos, _registro: procesar_telemetria(datos, prod=prod))
+              lambda datos, _registro: _telemetria_cifrada(datos, prod))
 
 
 def peticion_caducada(timestamp_ms, ahora=None):
@@ -637,10 +667,19 @@ def procesar_peticion_kafka(datos, timestamp_ms, prod=None, broker=None):
     return procesar_peticion(datos, prod=prod, broker=broker)
 
 
+def _peticion_quizas_cifrada(datos, timestamp_ms, broker):
+    """Sobre cifrado = petición hecha desde la propia WS; en claro = petición de un FO."""
+    if "data" in datos:
+        datos = abrir_sobre(datos, TOPIC_PETICIONES)
+        if datos is None:
+            return
+    procesar_peticion_kafka(datos, timestamp_ms, broker=broker)
+
+
 def consumir_peticiones(broker):
     """Hilo consumidor del topic 'peticiones' de Kafka: valida riegos y reenvía autorizaciones."""
     _consumir(broker, TOPIC_PETICIONES, "central_peticiones",
-              lambda datos, registro: procesar_peticion_kafka(datos, registro.timestamp, broker=broker))
+              lambda datos, registro: _peticion_quizas_cifrada(datos, registro.timestamp, broker))
 
 
 def menu(broker):
