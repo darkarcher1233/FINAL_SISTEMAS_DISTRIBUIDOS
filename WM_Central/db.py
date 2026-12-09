@@ -325,28 +325,68 @@ def get_auditoria(limite):
 # ---------------- Registry (R2) ----------------
 
 def _hash_password(password, salt=None):
-    """Devuelve 'salt$hash' (p. ej. hashlib.pbkdf2_hmac con salt aleatorio)."""
-    pass
+    if salt is None:
+        salt = os.urandom(16).hex()
+
+    h = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100_000).hex()
+    return salt + "$" + h
 
 
 def comprobar_password(password, guardado):
-    """True si password coincide con el 'salt$hash' guardado (usar hmac.compare_digest)."""
-    pass
+    salt, hash_guardado = guardado.split("$")
+
+    # считаем хеш присланного пароля с ТОЙ ЖЕ солью
+    nuevo = _hash_password(password, salt)       # "соль$новый_хеш"
+    hash_nuevo = nuevo.split("$")[1]
+
+    # совпали? значит пароль правильный
+    return hmac.compare_digest(hash_nuevo, hash_guardado)
 
 
 def registrar_ws(id_estacion, ubicacion, password):
-    """Alta (o re-alta) de una WS: INSERT ... ON CONFLICT con password_hash."""
-    pass
+    """Alta (o re-alta) de una WS con su password_hash."""
+    _ensure_tables()
+    ph = _hash_password(password)
+    with DB_LOCK:
+        conn = _connect()
+        try:
+            conn.execute(
+                "INSERT INTO estaciones(id, ubicacion, estado, password_hash) "
+                "VALUES (?, ?, 'DESCONECTADA', ?) "
+                "ON CONFLICT(id) DO UPDATE SET ubicacion = excluded.ubicacion, "
+                "password_hash = excluded.password_hash",
+                (id_estacion, ubicacion, ph),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def baja_ws(id_estacion):
     """Borra la WS de estaciones. Devuelve True si existía."""
-    pass
+    _ensure_tables()
+    with DB_LOCK:
+        conn = _connect()
+        try:
+            cur = conn.execute("DELETE FROM estaciones WHERE id = ?", (id_estacion,))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
 
 
 def get_ws(id_estacion):
     """Devuelve la fila de la WS como dict o None si no existe."""
-    pass
+    _ensure_tables()
+    with DB_LOCK:
+        conn = _connect()
+        try:
+            fila = conn.execute(
+                "SELECT * FROM estaciones WHERE id = ?", (id_estacion,)
+            ).fetchone()
+            return dict(fila) if fila else None
+        finally:
+            conn.close()
 
 
 def volumen_por_ws():
