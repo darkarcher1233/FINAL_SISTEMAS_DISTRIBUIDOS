@@ -6,6 +6,7 @@ Lo usa: WM_WS/WM_WS_M.py (opciones del menú)
 QUÉ TIENE
   - registrarse(ws_id, ubicacion, password) -> POST /ws y guarda credenciales_<WS>.json
   - darse_de_baja(ws_id)                    -> DELETE /ws/<id> y borra credenciales_<WS>.json
+  - leer_password(ws_id)                    -> password guardado o None (lo usa monitor_central.py)
   Si algo va mal lanzan ErrorRegistry con el motivo.
 
 SEGURIDAD
@@ -32,6 +33,16 @@ class ErrorRegistry(Exception):
 
 def ruta_credenciales(ws_id):
     return os.path.join(RAIZ, "credenciales_" + ws_id + ".json")
+
+
+def leer_password(ws_id):
+    """Devuelve el password guardado de la WS o None si no está registrada."""
+    try:
+        with open(ruta_credenciales(ws_id), encoding="utf-8") as fichero:
+            datos = json.load(fichero)
+        return datos["password"]
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def _leer_variable(nombre):

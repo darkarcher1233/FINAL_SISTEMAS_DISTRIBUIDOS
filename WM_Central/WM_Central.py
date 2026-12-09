@@ -10,8 +10,9 @@ USO
 SEMANA 1: solo sockets (Tarjeta: "WM_Central: servidor de sockets + registro de WS")
   - Servidor concurrente: un hilo por cada WM_WS_M conectado. SIN límite de conexiones
   - Estado en memoria: dict {ws_id: {...}} protegido con threading.Lock
-  - REG#id#ubicacion -> autenticación: OK si la WS está dada de alta (menú 5 o panel) y no
-    está ya conectada; si no, ERROR#WS no registrada / ERROR#WS ya conectada desde otro Monitor
+  - REG#id#ubicacion#password -> autenticación: OK#<clave> si la WS está en Registry, el password
+    es correcto y no está ya conectada; si no, ERROR#NO_REGISTRADA / ERROR#CREDENCIALES /
+    ERROR#WS ya conectada desde otro Monitor
   - FUGA#id -> FUGA   ·   RESUELTA#id -> DISPONIBLE   ·   VIVO#id cada 2 s (latido)
   - Sin ningún mensaje del Monitor en TIMEOUT_VIDA s (o socket cerrado) -> DESCONECTADA
   - Si se cierra el socket de un Monitor -> DESCONECTADA
@@ -41,10 +42,15 @@ import threading
 import time
 from datetime import datetime
 
+from cryptography.fernet import Fernet
+
 from WM_Central.db import (
+    comprobar_password,
     crear_tablas,
     get_estaciones,
     get_operarios,
+    get_ws,
+    guardar_clave,
     guardar_estacion,
     guardar_operario,
     volumen_por_ws,
@@ -179,17 +185,26 @@ def alta_ws(ws_id, ubicacion):
     return None
 
 
-def autenticar_ws(conn, ws_id, ubicacion):
-    """REG de un Monitor: solo se aceptan WS dadas de alta y que no estén ya conectadas.
-    Devuelve None si se acepta (y la deja DISPONIBLE) o el motivo de la denegación."""
+def autenticar_ws(conn, ws_id, ubicacion, password):
+    """REG de un Monitor: comprueba sus credenciales en la BD (las guardó Registry).
+    Devuelve (motivo, clave): (None, clave) si se acepta o (motivo, None) si se deniega."""
+    ws = get_ws(ws_id)
+    if ws is None:
+        return "NO_REGISTRADA", None
+
+    # Una WS creada sin Registry no tiene password: no puede entrar
+    if ws["password_hash"] is None or not comprobar_password(password, ws["password_hash"]):
+        return "CREDENCIALES", None
+
     with lock:
-        if ws_id not in estaciones:
-            return "WS no registrada"
         actual = conexiones.get(ws_id)
         if actual is not None and actual is not conn:
-            return "WS ya conectada desde otro Monitor"
+            return "WS ya conectada desde otro Monitor", None
+
+    clave = Fernet.generate_key().decode()
+    guardar_clave(ws_id, clave)
     registrar_ws(conn, ws_id, ubicacion)
-    return None
+    return None, clave
 
 
 def registrar_ws(conn, ws_id, ubicacion):
@@ -789,20 +804,21 @@ def atender_monitor(conn, addr):
             partes = msg.split("#")
 
             if partes[0] == "REG":
-                # REG#<id_ws>#<ubicacion>  ->  se responde OK o ERROR#<motivo>
-                if len(partes) != 3 or partes[1] == "" or partes[2] == "":
-                    log(f"REG rechazado desde {origen}: formato incorrecto ('{msg}')", "AVISO")
-                    enviar(conn, "ERROR#Formato incorrecto, se esperaba REG#<id_ws>#<ubicacion>")
+                # REG#<id_ws>#<ubicacion>#<password>  ->  se responde OK#<clave> o ERROR#<motivo>
+                if len(partes) != 4 or "" in partes:
+                    # El mensaje no se escribe en el log: lleva el password
+                    log(f"REG rechazado desde {origen}: formato incorrecto", "AVISO")
+                    enviar(conn, "ERROR#Formato incorrecto, se esperaba REG#<id_ws>#<ubicacion>#<password>")
                 elif ws_id is not None and partes[1] != ws_id:
                     log(f"REG rechazado desde {origen}: esta conexión ya es la de {ws_id}", "AVISO")
                     enviar(conn, f"ERROR#Esta conexion ya esta registrada como {ws_id}")
                 else:
-                    motivo = autenticar_ws(conn, partes[1], partes[2])
+                    motivo, clave = autenticar_ws(conn, partes[1], partes[2], partes[3])
                     if motivo is None:
                         ws_id = partes[1]
                         _denegaciones.pop(ws_id, None)
                         log(f"CONEXION del Monitor de {ws_id} desde {origen}", panel=False)
-                        enviar(conn, "OK")
+                        enviar(conn, f"OK#{clave}")
                     else:
                         if _denegaciones.get(partes[1]) != motivo:
                             _denegaciones[partes[1]] = motivo
