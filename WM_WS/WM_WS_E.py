@@ -51,7 +51,10 @@ import sys
 import threading
 import time
 
+from cryptography.fernet import InvalidToken
+
 import common.sockets_utils
+from common.cifrado import descifrar
 from common.kafka_utils import (
     TOPIC_ORDENES,
     TOPIC_PETICIONES,
@@ -76,6 +79,9 @@ ws_id: str | None = None   # lo manda el Monitor (ID#...)
 ubicacion = ""
 averia = False      # True -> HC responde KO; si estamos regando, el riego acaba como FUGA
 bloqueada = False   # True -> la estación no acepta REGAR
+bloqueada_clima = False
+clave_central: str | None = None
+token_clima_pendiente: str | None = None
 regando = False     # True -> hay un hilo de riego vivo
 motivo: str | None = None   # motivo con el que acabará el riego actual
 riego: dict | None = None   # datos del riego en curso para la pantalla
@@ -171,13 +177,19 @@ def responder_health_check(sock):
     """Responde cada HC del Monitor con OK o KO según la variable averia.
     El Monitor manda HC cada segundo: si en SIN_HC s no llega ninguno, recibir() lanza
     TimeoutError y se da el Monitor por perdido (aunque el socket no se haya cerrado)."""
+    global clave_central
     sock.settimeout(SIN_HC)
     while True:
         msg = common.sockets_utils.recibir(sock)
         if not msg:
             return
-        if msg == "HC":
+        tipo, _, clave = msg.partition("#")
+        if tipo == "HC":
             with estado_lock:
+                if clave and clave != clave_central:
+                    clave_central = clave
+                    if token_clima_pendiente:
+                        _aplicar_orden_clima(token_clima_pendiente)
                 hay_averia = averia
             common.sockets_utils.enviar(sock, "KO" if hay_averia else "OK")
 
@@ -314,8 +326,9 @@ def iniciar_riego(duracion: int, operario: str, broker: str) -> bool:
         if not con_monitor:
             log("orden de riego ignorada: WS averiada (sin monitor)", "AVISO")
             return False
-        if bloqueada:
-            log("orden de riego ignorada: estacion bloqueada", "AVISO")
+        if bloqueada or bloqueada_clima:
+            causa = " por alerta climática" if bloqueada_clima else ""
+            log(f"orden de riego ignorada: estación bloqueada{causa}", "AVISO")
             return False
         if regando:
             log("orden de riego ignorada: ya estamos regando", "AVISO")
@@ -370,12 +383,40 @@ def poner_averia(valor: bool):
 
 
 # ---------------------- Hilo 3: consumidor de 'ordenes' -----------------------
+def _aplicar_orden_clima(token):
+    """Procesa la orden con estado_lock adquirido y espera la clave si aún no llegó."""
+    global bloqueada_clima, token_clima_pendiente
+    token_clima_pendiente = token
+    if clave_central is None:
+        return
+    try:
+        orden = descifrar(token, clave_central)
+    except (InvalidToken, ValueError):
+        return
+    token_clima_pendiente = None
+    if not isinstance(orden, dict) or orden.get("ws_id") != ws_id:
+        return
+    tipo = orden.get("tipo")
+    if tipo == "PARADA" and not bloqueada_clima:
+        bloqueada_clima = True
+        texto = "Alerta climática: fuera de servicio al terminar el riego" if regando else "Fuera de servicio por clima"
+        log(texto, "AVISO")
+    elif tipo == "RESTAURAR_CLIMA" and bloqueada_clima:
+        bloqueada_clima = False
+        log("Alerta climática cancelada", "OK")
+
+
 def procesar_orden(datos, broker):
     global bloqueada, ultimo_estado_central
     if isinstance(datos, dict) and datos.get("tipo") == "ESTADO_WS":
         ultimo_estado_central = time.time()   # Central está viva
         return
     if not isinstance(datos, dict) or datos.get("ws_id") != ws_id:
+        return
+    token = datos.get("data")
+    if isinstance(token, str):
+        with estado_lock:
+            _aplicar_orden_clima(token)
         return
     tipo = datos.get("tipo")
     if tipo == "REGAR":
@@ -472,12 +513,15 @@ def estado_web():
             estado = "FUERA_SERVICIO"
         elif regando:
             estado = "REGANDO"
+        elif bloqueada_clima:
+            estado = "FUERA_SERVICIO"
         else:
             estado = "DISPONIBLE"
         r = dict(riego) if riego else None
         return {
             "ws_id": ws_id, "ubicacion": ubicacion, "monitor": monitor_dir, "con_monitor": con_monitor,
             "kafka": kafka_ok, "central": central_ok(), "bloqueada": bloqueada, "averia": averia, "estado": estado,
+            "alerta_clima": bloqueada_clima,
             "riego": r, "eventos": eventos.lista(),
         }
 

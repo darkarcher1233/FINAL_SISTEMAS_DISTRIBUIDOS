@@ -44,6 +44,11 @@ avisar = print        # WM_WS_M la cambia para que los avisos salgan también en
 estado = {"conectada": False, "autenticado": False, "central": "", "ultimo_error": ""}
 
 
+def clave_de_sesion():
+  with _lock:
+    return clave if _conexion_central is not None else None
+
+
 def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
   """Se autentica en Central (REG) y conserva abierta la conexión mientras siga activa.
   Si falla deja el motivo en estado["ultimo_error"] y devuelve False.

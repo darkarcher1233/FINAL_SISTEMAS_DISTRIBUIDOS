@@ -97,6 +97,9 @@ def crear_tablas():
                               ("alerta_clima", "INTEGER DEFAULT 0")]:
                 if col not in existentes:
                     conn.execute(f"ALTER TABLE estaciones ADD COLUMN {col} {tipo}")
+            if "bloqueo_manual" not in existentes:
+                conn.execute("ALTER TABLE estaciones ADD COLUMN bloqueo_manual INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE estaciones SET bloqueo_manual = 1 WHERE estado = 'FUERA_SERVICIO'")
             operarios = [
                 ("fo1", "Operario 1"),
                 ("fo2", "Operario 2"),
@@ -150,16 +153,17 @@ def guardar_estacion(id_estacion, ubicacion):
             conn.close()
 
 
-def set_estado(id_estacion, estado):
+def set_estado(id_estacion, estado, *, bloqueo_manual=None):
     """Actualiza el estado de una estación existente."""
     _ensure_tables()
     with DB_LOCK:
         conn = _connect()
         try:
             conn.execute(
-                "INSERT INTO estaciones(id, ubicacion, estado) VALUES (?, '', ?) "
-                "ON CONFLICT(id) DO UPDATE SET estado = excluded.estado",
-                (id_estacion, estado),
+                "INSERT INTO estaciones(id, ubicacion, estado, bloqueo_manual) VALUES (?, '', ?, COALESCE(?, 0)) "
+                "ON CONFLICT(id) DO UPDATE SET estado = excluded.estado, "
+                "bloqueo_manual = COALESCE(?, estaciones.bloqueo_manual)",
+                (id_estacion, estado, bloqueo_manual, bloqueo_manual),
             )
             conn.commit()
         finally:
@@ -228,17 +232,25 @@ def get_estado_estaciones():
         filas = conn.execute(
             """
             SELECT id, ubicacion AS ciudad, estado, 1 AS registrada, autenticada,
-                   NULLIF(clave_sim, '') IS NOT NULL AS token_activo, alerta_clima
+                   NULLIF(clave_sim, '') IS NOT NULL AS token_activo, alerta_clima, bloqueo_manual
             FROM estaciones ORDER BY id
             """
         )
         estaciones = []
         for fila in filas:
             estacion = dict(fila)
-            for campo in ("registrada", "autenticada", "token_activo", "alerta_clima"):
+            for campo in ("registrada", "autenticada", "token_activo", "alerta_clima", "bloqueo_manual"):
                 estacion[campo] = bool(estacion[campo])
             estaciones.append(estacion)
         return estaciones
+
+
+def get_controles_riego(ws_id=None):
+    """Devuelve los bloqueos persistidos y la clave de las WS para uso interno de Central."""
+    consulta = "SELECT id, alerta_clima, bloqueo_manual, clave_sim FROM estaciones"
+    with DB_LOCK, closing(_connect()) as conn:
+        filas = conn.execute(consulta) if ws_id is None else conn.execute(consulta + " WHERE id = ?", (ws_id,))
+        return {fila["id"]: dict(fila) for fila in filas}
 
 
 def guardar_estado_clima(ws_id, alerta, temp, lluvia, ciudad):

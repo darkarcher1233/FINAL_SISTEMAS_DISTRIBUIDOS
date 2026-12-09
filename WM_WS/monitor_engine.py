@@ -8,7 +8,7 @@ QUÉ HACE
         1. Abre un socket servidor en <puerto> y espera a que se conecte WM_WS_E.
         2. Nada más conectarse, le envía  ID#<ws_id>#<ubicacion>  (el Engine recibe su ID
            del Monitor, tal como pide el enunciado; la ubicación es para su pantalla).
-        3. Bucle cada 1 s: envía  HC  y espera la respuesta con sock.settimeout(2)
+        3. Bucle cada 1 s: envía HC (HC#<clave> al recibir una sesión de Central) y espera la respuesta
              - Respuesta KO                              -> notificar_fuga()
              - Timeout o socket cerrado (Engine caído)   -> notificar_fuga() y se vuelve a
                esperar a que el Engine se conecte otra vez
@@ -56,9 +56,15 @@ def _pasar_a_ok():
 
 def _vigilar(conn):
    """Health check cada segundo mientras el Engine siga conectado."""
+   clave_enviada = None
    while True:
       try:
-         common.sockets_utils.enviar(conn, "HC")
+         clave = monitor_central.clave_de_sesion()
+         if clave and clave != clave_enviada:
+            common.sockets_utils.enviar(conn, f"HC#{clave}")
+            clave_enviada = clave
+         else:
+            common.sockets_utils.enviar(conn, "HC")
          respuesta = common.sockets_utils.recibir(conn)
       except (OSError, ValueError):  # timeout, conexión cortada o cabecera rota
          respuesta = None

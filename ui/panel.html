@@ -151,11 +151,16 @@ const COLOR = {DISPONIBLE: 'var(--disponible)', REGANDO: 'linear-gradient(90deg,
 let datos = null, seleccion = null, firmaRed = '', avisosPorWs = new Map();
 const fichas = new Map();
 
+function estadoVisible(e) {
+  if (e.estado === 'FUERA_SERVICIO' && e.alerta_clima) return ['desconectada', 'Fuera de servicio por clima'];
+  return [CLASE[e.estado], ETIQUETA[e.estado]];
+}
+
 function textoFicha(e) {
   switch (e.estado) {
     case 'REGANDO': return `${num(e.caudal)} L/min<br>${num(e.volumen)} L suministrados<br>Operario ${esc(e.operario)}`;
     case 'FUGA': return esc(e.motivo_fuga || 'Fuga detectada');
-    case 'FUERA_SERVICIO': return 'Bloqueada por CENTRAL';
+    case 'FUERA_SERVICIO': return e.alerta_clima ? 'Riego suspendido' : 'Bloqueada por CENTRAL';
     case 'DESCONECTADA': return 'Sin conexión con CENTRAL';
     default: return `${num(0)} L/min<br>Último riego ${hace(e.ultimo_riego, datos.ahora)}<br>Total ${num(e.total)} L`;
   }
@@ -191,12 +196,15 @@ function pintarRed() {
   }
   for (const e of datos.estaciones) {
     const b = fichas.get(e.id);
-    const clase = 'ws estado-' + CLASE[e.estado];
+    const [claseEstado, etiqueta] = estadoVisible(e);
+    const clase = 'ws estado-' + claseEstado;
     if (b.className !== clase) b.className = clase;
     b.setAttribute('aria-pressed', String(e.id === seleccion));
-    b.setAttribute('aria-label', `${e.id}, ${ETIQUETA[e.estado]}${e.alerta_clima ? ', alerta climática' : ''}`);
-    b.querySelector('.clima-alerta').hidden = !e.alerta_clima;
-    b.querySelector('.est').textContent = ETIQUETA[e.estado];
+    b.setAttribute('aria-label', `${e.id}, ${etiqueta}`);
+    const aviso = b.querySelector('.clima-alerta');
+    aviso.hidden = !e.alerta_clima || e.estado === 'FUERA_SERVICIO';
+    aviso.textContent = e.estado === 'REGANDO' ? 'Fuera de servicio al terminar' : 'Alerta climática';
+    b.querySelector('.est').textContent = etiqueta;
     const clima = e.lectura_clima;
     const fecha = clima ? Date.parse(clima.fecha) : NaN;
     const reciente = Number.isFinite(fecha) && Date.now() - fecha < 30000;
@@ -231,12 +239,14 @@ function pintarDetalle() {
   }
   if (e.estado === 'FUGA') filas.push(['Avería', esc(e.motivo_fuga)]);
   filas.push(['Agua suministrada', `${num(e.total, 2)} L en total`], ['Último riego', hace(e.ultimo_riego, datos.ahora)]);
-  fijarHtml($('#detalle'), `<p><b style="font-size:1.3rem">${esc(e.id)}</b>&ensp;<span class="pastilla estado-${CLASE[e.estado] === 'regando' ? 'disponible' : CLASE[e.estado]}">${ETIQUETA[e.estado]}</span></p>
+  const [claseEstado, etiqueta] = estadoVisible(e);
+  fijarHtml($('#detalle'), `<p><b style="font-size:1.3rem">${esc(e.id)}</b>&ensp;<span class="pastilla estado-${claseEstado === 'regando' ? 'disponible' : claseEstado}">${etiqueta}</span></p>
     <dl class="ficha">${filas.map(([t, v]) => `<dt>${t}</dt><dd>${v}</dd>`).join('')}</dl>`);
-  $('#b-regar').disabled = e.estado !== 'DISPONIBLE';
-  $('#b-regar').title = e.estado === 'DISPONIBLE' ? '' : 'Solo se puede regar una estación disponible';
-  $('#b-bloquear').disabled = e.bloqueada || e.estado === 'DESCONECTADA';
-  $('#b-activar').disabled = !e.bloqueada;
+  $('#b-regar').disabled = e.estado !== 'DISPONIBLE' || e.alerta_clima;
+  $('#b-regar').title = e.alerta_clima ? 'Riego suspendido por alerta climática'
+    : e.estado === 'DISPONIBLE' ? '' : 'Solo se puede regar una estación disponible';
+  $('#b-bloquear').disabled = e.bloqueo_manual || e.estado === 'DESCONECTADA';
+  $('#b-activar').disabled = !e.bloqueo_manual || e.estado === 'DESCONECTADA';
 }
 
 function fechaRegistro(valor) {

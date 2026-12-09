@@ -86,8 +86,12 @@ function pintar(d) {
     item('data-central', 'CENTRAL', 'Panel y servidor de sockets', 'ok', 'en marcha', !seleccion) +
     item('data-clima', 'Alertas meteorológicas', 'Avisos e historial', d.clima?.activas.length ? 'mal' : '',
          String(d.clima?.activas.length || 0), seleccion === VISTA_CLIMA) +
-    `<h2>Estaciones</h2>` + (d.estaciones.map(e =>
-      item(`data-ws="${esc(e.id)}"`, e.id, e.alerta_clima ? e.ubicacion + ' · Alerta climática' : e.ubicacion, PUNTO[e.estado] ?? '', ETIQUETA[e.estado] || e.estado, e.id === seleccion)).join('')
+    `<h2>Estaciones</h2>` + (d.estaciones.map(e => {
+      const fueraPorClima = e.estado === 'FUERA_SERVICIO' && e.alerta_clima;
+      const sub = e.alerta_clima && !fueraPorClima ? e.ubicacion + ' · Alerta climática' : e.ubicacion;
+      return item(`data-ws="${esc(e.id)}"`, e.id, sub, fueraPorClima ? '' : PUNTO[e.estado] ?? '',
+        fueraPorClima ? 'Fuera de servicio por clima' : ETIQUETA[e.estado] || e.estado, e.id === seleccion);
+    }).join('')
       || '<p class="tenue">Ninguna todavía.</p>') +
     `<h2>Operarios</h2>` + (d.operarios.map(o =>
       `<div class="item" style="cursor:default"><span><b>${esc(o.id)}</b><small>${esc(o.nombre)}</small></span>
