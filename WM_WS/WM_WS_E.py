@@ -20,6 +20,9 @@ KAFKA (semana 2)
         ACTIVAR                         -> desbloquea la estación
   - Riego = hilo que cada 1 s calcula caudal aleatorio (15-25 L/min),
     acumula volumen y publica TELEMETRIA en el topic 'telemetria'.
+  - CIFRADO (Release 2): TELEMETRIA, FIN y PETICION van cifrados con la clave de Central en
+    un sobre {"ws_id", "data"} (common/crypto_utils.py). Sin clave no se envían: la
+    TELEMETRIA se salta, el FIN se guarda y se reintenta, la PETICION da error.
   - El riego termina por: tiempo agotado · tecla 's' · averia · orden BLOQUEAR · Monitor perdido
         -> publica FIN (operario, volumen, duracion, motivo)
 
@@ -60,6 +63,7 @@ from common.kafka_utils import (
     consumidor,
     productor,
 )
+from common.crypto_utils import cifrar
 from common.web import Registro, esperar_sin_teclado, iniciar_web
 
 REINTENTO = 3   # segundos entre reintentos (Monitor o Kafka caídos)
@@ -150,7 +154,10 @@ def enviar_fines_pendientes(broker):
                 try:
                     with open(ruta, encoding="utf-8") as f:
                         fin = json.load(f)
-                    productor_engine(broker).send(TOPIC_TELEMETRIA, fin).get(timeout=10)
+                    sobre = _sobre(fin)   # se cifra al enviar: la clave puede haber cambiado
+                    if sobre is None:
+                        raise RuntimeError("sin clave de Central")
+                    productor_engine(broker).send(TOPIC_TELEMETRIA, sobre).get(timeout=10)
                     os.remove(ruta)
                     log(f"FIN pendiente enviado (motivo={fin.get('motivo')}, {fin.get('volumen')} L)", "OK")
                 except Exception as exc:  # noqa: BLE001 - Kafka aún caído: se reintenta
@@ -159,6 +166,16 @@ def enviar_fines_pendientes(broker):
                     break
     finally:
         _fines_lock.release()
+
+
+def _sobre(mensaje):
+    """Cifra el mensaje con la clave de Central para enviarlo por Kafka.
+    Devuelve None si todavía no hay clave (el Monitor no se ha autenticado en Central)."""
+    with estado_lock:
+        clave_actual = clave
+    if clave_actual is None:
+        return None
+    return cifrar(clave_actual, mensaje["ws_id"], mensaje)
 
 
 def productor_engine(broker):
@@ -243,6 +260,7 @@ def regar(duracion: int, operario: str, broker: str):
     prod = productor_engine(broker)
     volumen = 0.0
     inicio = time.monotonic()
+    aviso_sin_clave = False   # el aviso de "sin clave" se da una vez por riego, no cada segundo
     log(f"riego iniciado (duracion={duracion}s operario={operario})", "OK")
     with estado_lock:
         riego = {"caudal": 0.0, "volumen": 0.0, "fo_id": operario, "segundos": 0.0, "duracion": duracion}
@@ -271,10 +289,16 @@ def regar(duracion: int, operario: str, broker: str):
             "volumen": round(volumen, 3),
             "operario": operario,
         }
-        try:
-            prod.send(TOPIC_TELEMETRIA, telemetria)
-        except Exception as exc:  # noqa: BLE001 - sin Kafka se sigue regando (y se avisa)
-            log(f"no se pudo enviar TELEMETRIA: {exc}", "AVISO")
+        sobre = _sobre(telemetria)
+        if sobre is None:
+            if not aviso_sin_clave:
+                log("sin clave de Central: la TELEMETRIA no se envía", "AVISO")
+                aviso_sin_clave = True
+        else:
+            try:
+                prod.send(TOPIC_TELEMETRIA, sobre)
+            except Exception as exc:  # noqa: BLE001 - sin Kafka se sigue regando (y se avisa)
+                log(f"no se pudo enviar TELEMETRIA: {exc}", "AVISO")
         with estado_lock:
             riego.update(caudal=caudal, volumen=volumen, segundos=transcurrido)
         try:   # lo regado hasta ahora, en disco: si el Engine cae, no se pierde
@@ -297,7 +321,10 @@ def regar(duracion: int, operario: str, broker: str):
         "motivo": motivo_actual,
     }
     try:
-        prod.send(TOPIC_TELEMETRIA, fin).get(timeout=10)   # .get(): esperar la confirmación
+        sobre = _sobre(fin)
+        if sobre is None:
+            raise RuntimeError("sin clave de Central")
+        prod.send(TOPIC_TELEMETRIA, sobre).get(timeout=10)   # .get(): esperar la confirmación
     except Exception as exc:  # noqa: BLE001 - Kafka caído: se guarda y se reintenta después
         log(f"no se pudo enviar el FIN ({type(exc).__name__}); se guarda y se reintenta", "ALERTA")
         _fin_pendiente(fin)
@@ -349,11 +376,11 @@ def pedir_riego_a_central(broker: str, fo_id: str, duracion: int):
         raise ValueError("Imposible conectar con WM_Central")
     if not fo_id or not 0 < duracion <= 3600:
         raise ValueError("Operario y duración (1-3600 s) obligatorios")
+    sobre = _sobre({"tipo": "PETICION", "fo_id": fo_id, "ws_id": ws_id, "duracion": duracion})
+    if sobre is None:
+        raise ValueError("Sin clave de WM_Central: el Monitor aún no se ha autenticado")
     try:
-        productor_engine(broker).send(
-            TOPIC_PETICIONES,
-            {"tipo": "PETICION", "fo_id": fo_id, "ws_id": ws_id, "duracion": duracion},
-        ).get(timeout=5)
+        productor_engine(broker).send(TOPIC_PETICIONES, sobre).get(timeout=5)
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"Kafka no responde ({type(exc).__name__})") from exc
     log(f"PETICION enviada a Central: {fo_id} durante {duracion} s")
