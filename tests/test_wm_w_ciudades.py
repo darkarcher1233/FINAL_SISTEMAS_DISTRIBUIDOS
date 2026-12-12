@@ -1,6 +1,7 @@
 import json
 import sys
 import threading
+from types import SimpleNamespace
 from pathlib import Path
 from queue import Queue
 from urllib.error import HTTPError
@@ -106,7 +107,8 @@ def test_cambio_en_menu_notifica_alerta_y_cancelacion_sin_esperar_otro_ciclo(tmp
     alertas = Queue()
     monkeypatch.setattr(sys, "argv", ["wm_w", "--ciudades", str(ruta)])
     monkeypatch.setattr(w, "cargar_clave", lambda: "clave-de-prueba")
-    monkeypatch.setattr(w, "iniciar_web", lambda *args, **kwargs: None)
+    servidor = SimpleNamespace(shutdown=lambda: None, server_close=lambda: None)
+    monkeypatch.setattr(w, "iniciar_web", lambda *args, **kwargs: servidor)
     # Una pausa larga permite comprobar que la consulta se adelanta por el menú.
     monkeypatch.setattr(w, "INTERVALO", 60)
 

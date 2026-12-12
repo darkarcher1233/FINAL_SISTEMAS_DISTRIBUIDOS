@@ -9,6 +9,7 @@ Qué hace
   - Cada módulo es un proceso hijo con su comando de siempre (python -m WM_Central.WM_Central ...),
     sin teclado: se maneja desde su pantalla web, que el lanzador enseña dentro de la suya.
   - CENTRAL local (sockets 5050, panel 8080) o remota (solo se usan sus direcciones).
+  - API_Central local (5000) y WM_W (8400) se arrancan desde el mismo lanzador.
   - Estaciones: Monitor + Engine de cada una.  Operarios: un WM_FO por operario.
   - Guarda la lista de estaciones / operarios y los ajustes en lanzador.json (no se sube).
   - Simular una fuga en una estación (lo mismo que el botón de su Engine o la tecla f).
@@ -20,6 +21,8 @@ Puertos en este PC (estación n = 0, 1, 2...; operario n = 0, 1, 2...)
     Monitor  WS n     escucha al Engine en 6000+n · web 8100+n
     Engine   WS n     web 8200+n
     Operario n        web 8300+n
+    API_Central       HTTP 5000
+    WM_W              web 8400
 """
 
 from __future__ import annotations
@@ -34,12 +37,16 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from common.web import iniciar_web
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-RUTA_AJUSTES = os.path.join(ROOT, "lanzador.json")
+CONFIG = Path(os.environ.get("WM_CONFIG_DIR", ROOT)).resolve()
+RUTA_AJUSTES = CONFIG / "lanzador.json"
 PUERTO_SOCKETS, PUERTO_PANEL = 5050, 8080
+PUERTO_API, PUERTO_WM_W = 5000, 8400
 BASE_ENGINE, BASE_WEB_MONITOR, BASE_WEB_ENGINE, BASE_WEB_FO = 6000, 8100, 8200, 8300
 
 lock = threading.RLock()
@@ -51,6 +58,7 @@ def ajustes_iniciales():
         "modo": "local",
         "sockets": "",
         "panel": "",
+        "api": os.environ.get("API_CENTRAL_URL") or os.environ.get("API_URL") or "",
         "estaciones": [{"id": "WS1", "ubicacion": "Parque Norte", "n": 0},
                        {"id": "WS2", "ubicacion": "Parque Sur", "n": 1}],
         "operarios": [{"id": "FO1", "n": 0}, {"id": "FO2", "n": 1}],
@@ -104,7 +112,8 @@ class Proceso:
         if self.vivo():
             return
         comando = [sys.executable, "-u", *self.comando_fn()]
-        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", **self.env_extra}
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
+               "WM_CONFIG_DIR": str(CONFIG), **self.env_extra}
         self.lineas.clear()
         self.lineas.append("$ python " + " ".join(f'"{c}"' if " " in c else c for c in comando[2:]))
         self.parado_a_mano = False
@@ -141,13 +150,38 @@ def direccion_central():
     return f"127.0.0.1:{PUERTO_SOCKETS}"
 
 
+def direccion_api():
+    if ajustes["modo"] == "remota":
+        return (ajustes.get("api") or "").rstrip("/")
+    return f"http://127.0.0.1:{PUERTO_API}"
+
+
+def url_api_valida(url):
+    try:
+        partes = urlsplit(url)
+        return partes.scheme in ("http", "https") and bool(partes.hostname) and (
+            partes.port is None or partes.port > 0) and not (partes.query or partes.fragment)
+    except ValueError:
+        return False
+
+
 def crear_procesos():
     """(Re)crea los objetos Proceso que falten según los ajustes. Con lock."""
     if "central" not in procesos:
+        base_datos = os.path.abspath(os.environ.get("WATER_DB") or CONFIG / "water.db")
         procesos["central"] = Proceso(
             "central", "CENTRAL", PUERTO_PANEL,
             lambda: ["-m", "WM_Central.WM_Central", str(PUERTO_SOCKETS), ajustes["broker"]],
-            {"PANEL_PORT": str(PUERTO_PANEL)})
+            {"PANEL_PORT": str(PUERTO_PANEL), "WATER_DB": base_datos})
+        procesos["api_central"] = Proceso(
+            "api_central", "API_Central", PUERTO_API,
+            lambda: ["-m", "API_Central.API_Central"],
+            {"API_CENTRAL_PORT": str(PUERTO_API), "WATER_DB": base_datos,
+             "CENTRAL_ESTADO_URL": f"http://127.0.0.1:{PUERTO_PANEL}/api/estado"})
+        procesos["wm_w"] = Proceso(
+            "wm_w", "WM_W", PUERTO_WM_W,
+            lambda: ["-m", "WM_W.WM_W", "--api-central", direccion_api()],
+            {"WEB_PORT": str(PUERTO_WM_W)})
     for e in ajustes["estaciones"]:
         ws_id, n = e["id"], e["n"]
         if f"ws:{ws_id}:monitor" not in procesos:
@@ -179,15 +213,22 @@ def procesos_de(grupo):
 
 
 def todos_los_grupos():
-    grupos = ["central"] if ajustes["modo"] == "local" else []
+    grupos = ["central", "api_central"] if ajustes["modo"] == "local" else []
+    if url_api_valida(direccion_api()):
+        grupos.append("wm_w")
     grupos += [f"ws:{e['id']}" for e in ajustes["estaciones"]]
     grupos += [f"fo:{o['id']}" for o in ajustes["operarios"]]
     return grupos
 
 
 def hacer(grupo, accion):
-    if grupo.startswith("central") and ajustes["modo"] == "remota" and accion != "parar":
-        raise ValueError("CENTRAL está en modo remoto: no se arranca en este PC")
+    if accion != "parar" and grupo in ("central", "api_central") and ajustes["modo"] == "remota":
+        raise ValueError("CENTRAL está en modo remoto")
+    if grupo == "wm_w" and accion in ("arrancar", "reiniciar"):
+        if not url_api_valida(direccion_api()):
+            raise ValueError("Configura la URL de API_Central remota en Ajustes de conexión")
+        if ajustes["modo"] == "local":
+            procesos["api_central"].arrancar()
     lista = procesos_de(grupo)
     if accion in ("parar", "reiniciar"):
         for p in reversed(lista):
@@ -300,9 +341,11 @@ def api_estado():
             "broker": ajustes["broker"],
             "kafka": kafka["ok"],
             "docker": {"ocupado": docker["ocupado"], "salida": list(docker["salida"])},
-            "ajustes": {k: ajustes.get(k) for k in ("broker", "modo", "sockets", "panel")},
+            "ajustes": {k: ajustes.get(k) for k in ("broker", "modo", "sockets", "panel", "api")},
             "central": {"modo": ajustes["modo"], "sockets": direccion_central(), "panel": ajustes.get("panel"),
                         "proceso": procesos["central"].info()},
+            "api_central": procesos["api_central"].info(),
+            "wm_w": procesos["wm_w"].info(),
             "estaciones": [{"id": e["id"], "ubicacion": e["ubicacion"],
                             "averia": averias.get(e["id"], False),
                             "monitor": procesos[f"ws:{e['id']}:monitor"].info(),
@@ -329,9 +372,11 @@ def api_todo(cuerpo):
             for p in reversed(list(procesos.values())):
                 p.parar()
             return {"ok": True, "mensaje": "Todos los procesos parados"}
-        for grupo in todos_los_grupos():
+        grupos = todos_los_grupos()
+        for grupo in grupos:
             hacer(grupo, "arrancar")
-    return {"ok": True, "mensaje": "Arrancando todo"}
+    mensaje = "Arrancando todo" if "wm_w" in grupos else "Configura API_Central remota para arrancar también WM_W"
+    return {"ok": True, "mensaje": mensaje}
 
 
 def alta_en_central(ws_id, ubicacion):
@@ -400,12 +445,16 @@ def api_ajustes(cuerpo):
         raise ValueError("Kafka: escribe IP:puerto")
     modo = cuerpo.get("modo") if cuerpo.get("modo") in ("local", "remota") else "local"
     sockets = str(cuerpo.get("sockets") or "").strip()
+    api = str(cuerpo.get("api") or "").strip()
     if modo == "remota" and ":" not in sockets:
         raise ValueError("CENTRAL remota: falta la dirección de sockets (host:puerto)")
+    if api and not url_api_valida(api):
+        raise ValueError("API_Central remota: escribe una URL HTTP o HTTPS")
     with lock:
         if modo == "remota":
             procesos["central"].parar()
-        ajustes.update(broker=broker, modo=modo, sockets=sockets, panel=str(cuerpo.get("panel") or "").strip())
+            procesos["api_central"].parar()
+        ajustes.update(broker=broker, modo=modo, sockets=sockets, panel=str(cuerpo.get("panel") or "").strip(), api=api)
         guardar_ajustes()
     return {"ok": True, "mensaje": "Ajustes guardados: se aplican al arrancar o reiniciar cada proceso"}
 

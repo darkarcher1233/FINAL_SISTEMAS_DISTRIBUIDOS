@@ -22,7 +22,7 @@ import json
 import os
 import ssl
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RAIZ = os.environ.get("WM_CONFIG_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CERT = os.path.join(RAIZ, "WM_Registry", "cert.pem")
 RUTA_ENV = os.path.join(RAIZ, ".env")
 TIMEOUT = 5   # segundos de espera máxima

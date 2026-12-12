@@ -203,6 +203,11 @@ python -m WM_FO.WM_FO localhost:9092 FO1
 ```
 
 O todo desde el navegador: `python lanzador.py` → `http://localhost:8000`.
+En modo local, **Arrancar todo** también inicia API_Central (5000) y la **Oficina
+meteorológica** (8400). Para WM_W basta con tener `OWM_API_KEY` en el `.env`.
+En modo remoto, indica la URL de API_Central en los ajustes de conexión.
+Si ejecutas el código desde otra copia del repositorio, puedes indicar tu carpeta habitual
+en `WM_CONFIG_DIR` para reutilizar su `.env`, sus credenciales, su SQLite y sus ciudades.
 
 Tests: `python -m pytest` (30 tests, sin Kafka: usan productores falsos y una BD temporal).
 Panel sin Central ni Kafka: `python -m tests.panel_demo`.

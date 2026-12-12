@@ -165,4 +165,4 @@ def create_app():
 
 
 if __name__ == "__main__":
-    create_app().run(port=5000, load_dotenv=False)
+    create_app().run(port=int(os.environ.get("API_CENTRAL_PORT", "5000")), load_dotenv=False)

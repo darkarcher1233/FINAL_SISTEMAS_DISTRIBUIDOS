@@ -25,8 +25,9 @@ INTERVALO = 4
 TIMEOUT = 3
 CONDICIONES_LLUVIA = {"Rain", "Drizzle", "Thunderstorm"}
 URL_API_CENTRAL = "http://127.0.0.1:5000"
-RUTA_CIUDADES = Path(__file__).with_name("ciudades.json")
-RUTA_ENV = Path(__file__).resolve().parents[1] / ".env"
+DIRECTORIO_CONFIG = Path(os.environ.get("WM_CONFIG_DIR") or Path(__file__).resolve().parents[1])
+RUTA_CIUDADES = DIRECTORIO_CONFIG / "WM_W" / "ciudades.json"
+RUTA_ENV = DIRECTORIO_CONFIG / ".env"
 
 
 class ErrorOpenWeather(Exception):
@@ -354,6 +355,8 @@ def main() -> int:
         acciones={"cambiar-ciudad": lambda cuerpo: cambiar_ciudad_web(config, cambio, cuerpo)},
         puerto_defecto=8400, nombre="Oficina meteorológica", solo_post_json=True,
     )
+    if servidor is None:
+        return 1
     hilo_consultas = Thread(target=consultar_periodicamente,
                             args=(config, clave, url_api, publicar, cambio, detener),
                             name="WM_W-consultas")
@@ -370,9 +373,8 @@ def main() -> int:
         detener.set()
         cambio.set()
         hilo_consultas.join()
-        if servidor is not None:
-            servidor.shutdown()
-            servidor.server_close()
+        servidor.shutdown()
+        servidor.server_close()
     return 0
 
 
