@@ -98,13 +98,13 @@ def test_sin_mensajes_de_vida_central_marca_desconectada(monkeypatch):
     """Monitor que se queda callado sin cerrar el socket (red cortada): a los TIMEOUT_VIDA s, DESCONECTADA."""
     from common.sockets_utils import enviar, recibir
     monkeypatch.setattr(C, "TIMEOUT_VIDA", 1)
-    C.alta_ws("WSV", "Parque")
+    db.registrar_ws("WSV", "Parque", "pw")
     lado_central, lado_monitor = socket.socketpair()
     hilo = threading.Thread(target=C.atender_monitor, args=(lado_central, ("prueba", 1)), daemon=True)
     hilo.start()
 
-    enviar(lado_monitor, "REG#WSV#Parque")
-    assert recibir(lado_monitor) == "OK"
+    enviar(lado_monitor, "REG#WSV#Parque#pw")
+    assert recibir(lado_monitor).startswith("OK#")
     enviar(lado_monitor, "VIVO#WSV")          # un latido...
     time.sleep(0.5)
     assert C.estaciones["WSV"]["estado"] == C.DISPONIBLE

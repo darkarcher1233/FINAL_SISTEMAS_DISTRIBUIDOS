@@ -25,6 +25,7 @@ Mensajes: docs/PROTOCOLO.md
 from __future__ import annotations
 
 import os
+import socket
 import sys
 import threading
 import time
@@ -287,6 +288,21 @@ def ver_estaciones():
         print(f"{str(ws.get('ws_id')):<8}{str(ws.get('ubicacion', ''))[:24]:<26}{ws.get('estado', '?')}")
 
 
+def direccion_fo(servicio):
+    host, puerto = servicio.rsplit(":", 1)
+    try:
+        for familia, tipo, protocolo, _, destino in socket.getaddrinfo(host, puerto, type=socket.SOCK_DGRAM):
+            try:
+                with socket.socket(familia, tipo, protocolo) as conexion:
+                    conexion.connect(destino)
+                    return conexion.getsockname()[0]
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return None
+
+
 def pedir_riego(prod, ws_id: str, duracion: int) -> threading.Event:
     """Publica la PETICION y devuelve el evento que se activa cuando termine."""
     global _contador
@@ -307,7 +323,7 @@ def pedir_riego(prod, ws_id: str, duracion: int) -> threading.Event:
         return evento
     try:
         prod.send(TOPIC_PETICIONES, {"tipo": "PETICION", "fo_id": fo_id,
-                                     "ws_id": ws_id, "duracion": duracion}).get(timeout=5)
+                                     "ws_id": ws_id, "duracion": duracion, "ip": ip_fo}).get(timeout=5)
     except Exception as exc:  # noqa: BLE001
         with estado_lock:
             solicitud.update(estado="NO_ENVIADA", motivo=f"Kafka no responde ({type(exc).__name__})")
@@ -475,8 +491,11 @@ def menu(prod):
             print(ayuda)
 
 
+ip_fo = None
+
+
 def main():
-    global fo_id, broker
+    global fo_id, broker, ip_fo
     if len(sys.argv) != 3:
         print("USO: python -m WM_FO.WM_FO <ip_broker:puerto> <id_operario>")
         sys.exit(1)
@@ -485,6 +504,7 @@ def main():
         print("Argumentos incorrectos. Ejemplo: python -m WM_FO.WM_FO 127.0.0.1:9092 FO1")
         sys.exit(1)
 
+    ip_fo = direccion_fo(broker)
     prod = prod_fo()
     fin_presencia = threading.Event()
     presencia = threading.Thread(target=publicar_presencia, args=(prod, fin_presencia), daemon=True)

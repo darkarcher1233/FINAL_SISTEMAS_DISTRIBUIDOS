@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import os
 import sqlite3 #DB
 import threading
@@ -94,7 +95,8 @@ def crear_tablas():
             existentes = {f["name"] for f in conn.execute("PRAGMA table_info(estaciones)")}
             for col, tipo in [("password_hash", "TEXT"), ("clave_sim", "TEXT"),
                               ("autenticada", "INTEGER DEFAULT 0"),
-                              ("alerta_clima", "INTEGER DEFAULT 0")]:
+                              ("alerta_clima", "INTEGER DEFAULT 0"),
+                              ("clave_revocada", "INTEGER NOT NULL DEFAULT 0")]:
                 if col not in existentes:
                     conn.execute(f"ALTER TABLE estaciones ADD COLUMN {col} {tipo}")
             if "bloqueo_manual" not in existentes:
@@ -231,37 +233,48 @@ def get_estado_estaciones():
     with DB_LOCK, closing(_connect()) as conn:
         filas = conn.execute(
             """
-            SELECT id, ubicacion AS ciudad, estado, 1 AS registrada, autenticada,
-                   NULLIF(clave_sim, '') IS NOT NULL AS token_activo, alerta_clima, bloqueo_manual
-            FROM estaciones ORDER BY id
+            SELECT e.id, e.ubicacion AS ciudad, e.estado, e.password_hash IS NOT NULL AS registrada,
+                   e.autenticada, NULLIF(e.clave_sim, '') IS NOT NULL AS token_activo,
+                   e.alerta_clima, e.bloqueo_manual, e.clave_revocada,
+                   c.ciudad AS clima_ciudad, c.temp AS clima_temp, c.condicion AS clima_condicion,
+                   c.alerta AS clima_alerta, c.fecha AS clima_fecha
+            FROM estaciones e LEFT JOIN clima_actual c ON c.ws_id = e.id ORDER BY e.id
             """
         )
         estaciones = []
         for fila in filas:
             estacion = dict(fila)
-            for campo in ("registrada", "autenticada", "token_activo", "alerta_clima", "bloqueo_manual"):
+            for campo in ("registrada", "autenticada", "token_activo", "alerta_clima", "bloqueo_manual", "clave_revocada"):
                 estacion[campo] = bool(estacion[campo])
+            clima = {campo: estacion.pop(f"clima_{campo}") for campo in ("ciudad", "temp", "condicion", "alerta", "fecha")}
+            if clima["fecha"] is not None:
+                clima["alerta"] = bool(clima["alerta"])
+                estacion["lectura_clima"] = clima
+            else:
+                estacion["lectura_clima"] = None
             estaciones.append(estacion)
         return estaciones
 
 
 def get_controles_riego(ws_id=None):
     """Devuelve los bloqueos persistidos y la clave de las WS para uso interno de Central."""
-    consulta = "SELECT id, alerta_clima, bloqueo_manual, clave_sim FROM estaciones"
+    consulta = "SELECT id, alerta_clima, bloqueo_manual, clave_sim, clave_revocada FROM estaciones"
     with DB_LOCK, closing(_connect()) as conn:
         filas = conn.execute(consulta) if ws_id is None else conn.execute(consulta + " WHERE id = ?", (ws_id,))
         return {fila["id"]: dict(fila) for fila in filas}
 
 
 def guardar_estado_clima(ws_id, alerta, temp, lluvia, ciudad):
-    """Actualiza la WS y su historial en una transacción. False si la WS no existe."""
+    """Devuelve si la alerta cambió, o None cuando la WS no existe."""
     lectura = (alerta, temp, lluvia, ciudad)
     with DB_LOCK, closing(_connect()) as conn, conn:
-        actualizadas = conn.execute(
+        conn.execute("BEGIN IMMEDIATE")
+        estado = conn.execute("SELECT alerta_clima FROM estaciones WHERE id = ?", (ws_id,)).fetchone()
+        if estado is None:
+            return None
+        conn.execute(
             "UPDATE estaciones SET alerta_clima = ? WHERE id = ?", (alerta, ws_id)
         )
-        if not actualizadas.rowcount:
-            return False
         anterior = conn.execute(
             "SELECT alerta, temp, lluvia, ciudad FROM alertas WHERE ws_id = ? ORDER BY id DESC LIMIT 1",
             (ws_id,),
@@ -271,7 +284,7 @@ def guardar_estado_clima(ws_id, alerta, temp, lluvia, ciudad):
                 "INSERT INTO alertas (ws_id, alerta, temp, lluvia, ciudad) VALUES (?, ?, ?, ?, ?)",
                 (ws_id, *lectura),
             )
-        return True
+        return bool(estado["alerta_clima"]) != alerta
 
 
 def guardar_lectura_clima(ws_id, ciudad, temp, condicion, alerta):
@@ -322,6 +335,15 @@ def get_alertas_clima(limite_historial=-1):
         "activas": [dict(fila, alerta=bool(fila["alerta"]), lluvia=bool(fila["lluvia"])) for fila in activas],
         "historial": [dict(fila, alerta=bool(fila["alerta"]), lluvia=bool(fila["lluvia"])) for fila in historial],
     }
+
+
+def guardar_auditoria(evento):
+    with DB_LOCK, closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO auditoria(fecha, quien, ip, accion, params) VALUES (?, ?, ?, ?, ?)",
+            (evento["fecha"], evento["quien"], evento["ip"], evento["accion"],
+             json.dumps(evento["params"], ensure_ascii=False)),
+        )
 
 
 def get_auditoria(limite):
@@ -408,12 +430,22 @@ def guardar_clave(id_estacion, clave):
         conn = _connect()
         try:
             conn.execute(
-                "UPDATE estaciones SET clave_sim = ?, autenticada = 1 WHERE id = ?",
+                "UPDATE estaciones SET clave_sim = ?, autenticada = 1, clave_revocada = 0 WHERE id = ?",
                 (clave, id_estacion),
             )
             conn.commit()
         finally:
             conn.close()
+
+
+def invalidar_clave(ws_id):
+    """Invalida la sesión y guarda el bloqueo incluso si Central se reinicia."""
+    with DB_LOCK, closing(_connect()) as conn, conn:
+        return bool(conn.execute(
+            "UPDATE estaciones SET clave_sim = NULL, autenticada = 0, clave_revocada = 1, "
+            "estado = 'FUERA_SERVICIO' WHERE id = ? AND clave_sim IS NOT NULL",
+            (ws_id,),
+        ).rowcount)
 
 
 def volumen_por_ws():

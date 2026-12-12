@@ -3,7 +3,13 @@
 __pycache__
 *.pyc
 .env
+.env.*
 *.db
+*.db-*
+auditoria.log
+node_modules
+**/node_modules
+WM_Registry/key.pem
 docs/capturas
 docs/enunciado
 .venv

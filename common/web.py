@@ -30,6 +30,8 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
+from common.admin import autorizado
+
 RUTA_UI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui")
 ESTATICOS = {"/comun.css": "text/css; charset=utf-8", "/comun.js": "text/javascript; charset=utf-8"}
 NIVELES = ("INFO", "OK", "AVISO", "ALERTA")
@@ -75,9 +77,19 @@ class _Manejador(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ruta = urlsplit(self.path).path
-        accion = self.server.acciones.get(ruta[5:]) if ruta.startswith("/api/") else None
+        nombre = ruta[5:] if ruta.startswith("/api/") else ""
+        accion = self.server.acciones_privadas.get(nombre)
+        if accion is not None:
+            if not autorizado(self.headers.get("Authorization")):
+                self._json(403, {"ok": False, "error": "Se requiere autorización de administrador"})
+                return
+        else:
+            accion = self.server.acciones.get(nombre)
         if accion is None:
             self._json(404, {"ok": False, "error": "Acción desconocida"})
+            return
+        if self.server.solo_post_json and self.headers.get_content_type() != "application/json":
+            self._json(415, {"ok": False, "error": "Se requiere un cuerpo application/json"})
             return
         try:
             largo = int(self.headers.get("Content-Length") or 0)
@@ -129,7 +141,8 @@ class _Manejador(BaseHTTPRequestHandler):
 
 
 def iniciar_web(pagina, estado_fn, acciones=None, consultas=None, puerto=None,
-                puerto_defecto=8100, nombre="Interfaz web", extras=None):
+                puerto_defecto=8100, nombre="Interfaz web", extras=None, *,
+                solo_post_json=False, acciones_privadas=None):
     """Arranca el servidor en un hilo daemon. Devuelve el servidor (o None si no hay puerto).
 
     extras: otras páginas de ui/ servidas por ruta, p. ej. {"/panel.html": "panel.html"}.
@@ -155,6 +168,8 @@ def iniciar_web(pagina, estado_fn, acciones=None, consultas=None, puerto=None,
     servidor.pagina = pagina
     servidor.estado_fn = estado_fn
     servidor.acciones = acciones or {}
+    servidor.acciones_privadas = acciones_privadas or {}
+    servidor.solo_post_json = solo_post_json
     servidor.consultas = consultas or {}
     servidor.extras = extras or {}
     servidor.puerto = servidor.server_address[1]

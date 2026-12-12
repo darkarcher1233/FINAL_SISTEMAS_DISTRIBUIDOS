@@ -152,11 +152,13 @@ let datos = null, seleccion = null, firmaRed = '', avisosPorWs = new Map();
 const fichas = new Map();
 
 function estadoVisible(e) {
+  if (e.clave_revocada) return ['desconectada', 'Clave revocada'];
   if (e.estado === 'FUERA_SERVICIO' && e.alerta_clima) return ['desconectada', 'Fuera de servicio por clima'];
   return [CLASE[e.estado], ETIQUETA[e.estado]];
 }
 
 function textoFicha(e) {
+  if (e.clave_revocada) return 'Reautenticación pendiente en el Monitor';
   switch (e.estado) {
     case 'REGANDO': return `${num(e.caudal)} L/min<br>${num(e.volumen)} L suministrados<br>Operario ${esc(e.operario)}`;
     case 'FUGA': return esc(e.motivo_fuga || 'Fuga detectada');

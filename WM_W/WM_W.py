@@ -11,6 +11,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Event, Lock, Thread
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -23,8 +25,9 @@ INTERVALO = 4
 TIMEOUT = 3
 CONDICIONES_LLUVIA = {"Rain", "Drizzle", "Thunderstorm"}
 URL_API_CENTRAL = "http://127.0.0.1:5000"
-RUTA_CIUDADES = Path(__file__).with_name("ciudades.json")
-RUTA_ENV = Path(__file__).resolve().parents[1] / ".env"
+DIRECTORIO_CONFIG = Path(os.environ.get("WM_CONFIG_DIR") or Path(__file__).resolve().parents[1])
+RUTA_CIUDADES = DIRECTORIO_CONFIG / "WM_W" / "ciudades.json"
+RUTA_ENV = DIRECTORIO_CONFIG / ".env"
 
 
 class ErrorOpenWeather(Exception):
@@ -65,6 +68,49 @@ def leer_ciudades(ruta: Path) -> dict[str, str]:
     ):
         raise ValueError('ciudades.json debe asociar cada estación a una ciudad, p. ej. {"WS1": "Alicante,ES"}.')
     return {estacion: ciudad.strip() for estacion, ciudad in ciudades.items()}
+
+
+class Ciudades:
+    """Configuración compartida entre el menú y el hilo de consultas."""
+
+    def __init__(self, ruta: Path):
+        self.ruta = ruta
+        self._lock = Lock()
+        self._mapa: dict[str, str] = {}
+
+    def ver(self) -> dict[str, str]:
+        with self._lock:
+            self._mapa = leer_ciudades(self.ruta)
+            return self._mapa.copy()
+
+    def guardar(self, estacion: str, ciudad: str, *, nueva: bool):
+        estacion, ciudad = estacion.strip(), ciudad.strip()
+        if not estacion or not ciudad:
+            raise ValueError("La estación y la ciudad son obligatorias.")
+
+        with self._lock:
+            # Recoge las ediciones manuales del JSON antes de aplicar el cambio.
+            self._mapa = leer_ciudades(self.ruta)
+            if nueva and estacion in self._mapa:
+                raise ValueError(f"{estacion} ya está configurada. Usa la opción 2 para cambiar su ciudad.")
+            if not nueva and estacion not in self._mapa:
+                raise ValueError(f"{estacion} no está configurada. Usa la opción 3 para añadirla.")
+            actualizado = {**self._mapa, estacion: ciudad}
+            self._guardar_json(actualizado)
+            self._mapa = actualizado
+
+    def _guardar_json(self, ciudades: dict[str, str]):
+        # El fichero temporal está en el mismo directorio para reemplazar el JSON de una vez.
+        temporal = None
+        try:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.ruta.parent, delete=False) as fichero:
+                temporal = Path(fichero.name)
+                json.dump(ciudades, fichero, ensure_ascii=False, indent=2)
+                fichero.write("\n")
+            temporal.replace(self.ruta)
+        finally:
+            if temporal is not None:
+                temporal.unlink(missing_ok=True)
 
 
 def consultar_tiempo(ciudad: str, clave: str) -> tuple[float, str]:
@@ -163,12 +209,12 @@ def notificar_cambios(url: str, lecturas: dict, confirmadas: dict[str, bool],
     return correcto
 
 
-def mostrar_tiempo(ruta: Path, clave: str, executor: ThreadPoolExecutor,
+def mostrar_tiempo(config: Ciudades, clave: str, executor: ThreadPoolExecutor,
                    url_api: str, confirmadas: dict[str, bool], publicar=None) -> bool:
     try:
-        ciudades = leer_ciudades(ruta)
+        ciudades = config.ver()
     except (OSError, ValueError) as exc:
-        error = f"{ruta.name} · {exc}"
+        error = f"{config.ruta.name} · {exc}"
         print(f"[WM_W] ERROR: {error}", file=sys.stderr, flush=True)
         if publicar:
             publicar(error=error)
@@ -227,6 +273,50 @@ def mostrar_tiempo(ruta: Path, clave: str, executor: ThreadPoolExecutor,
     return todas_correctas and notificadas
 
 
+def menu(config: Ciudades, cambio: Event):
+    opciones = "1 Ver ciudades | 2 Cambiar ciudad | 3 Añadir estación | 0 Salir"
+    print(opciones, flush=True)
+    while True:
+        opcion = input("WM_W > ").strip()
+        try:
+            if opcion == "0":
+                return
+            if opcion == "1":
+                for estacion, ciudad in config.ver().items():
+                    print(f"{estacion}: {ciudad}", flush=True)
+            elif opcion in ("2", "3"):
+                estacion = input("Estación (p. ej. WS1): ")
+                ciudad = input("Ciudad (p. ej. Oymyakon,RU): ")
+                config.guardar(estacion, ciudad, nueva=opcion == "3")
+                cambio.set()
+                print(f"{estacion.strip()}: {ciudad.strip()} guardada.", flush=True)
+            else:
+                print(opciones, flush=True)
+        except (OSError, ValueError) as exc:
+            print(f"[WM_W] {exc}", file=sys.stderr, flush=True)
+
+
+def cambiar_ciudad_web(config: Ciudades, cambio: Event, cuerpo: dict):
+    estacion, ciudad = cuerpo.get("estacion"), cuerpo.get("ciudad")
+    if not isinstance(estacion, str) or not isinstance(ciudad, str):
+        raise ValueError("Selecciona una estación e introduce la ciudad.")
+    config.guardar(estacion, ciudad, nueva=False)
+    cambio.set()
+    return {"ok": True, "mensaje": f"Ciudad de {estacion.strip()} guardada: {ciudad.strip()}."}
+
+
+def consultar_periodicamente(config: Ciudades, clave: str, url_api: str, publicar, cambio: Event, detener: Event):
+    confirmadas = {}
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        while not detener.is_set():
+            inicio = time.monotonic()
+            cambio.clear()
+            if detener.is_set():
+                break
+            mostrar_tiempo(config, clave, executor, url_api, confirmadas, publicar)
+            cambio.wait(max(0, INTERVALO - (time.monotonic() - inicio)))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ciudades", type=Path, default=RUTA_CIUDADES, help="fichero JSON de estaciones y ciudades")
@@ -248,28 +338,44 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         parser.exit(1, f"[WM_W] {exc}\n")
 
+    config = Ciudades(args.ciudades.resolve())
+    if args.una_vez:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            return 0 if mostrar_tiempo(config, clave, executor, url_api, {}) else 1
+
     estado_web = {"estaciones": [], "actualizada": None, "error": None}
 
     def publicar(**cambios):
         nonlocal estado_web
         estado_web = {**estado_web, **cambios}
 
-    if not args.una_vez:
-        iniciar_web("meteorologia.html", lambda: estado_web, puerto_defecto=8400,
-                    nombre="Oficina meteorológica")
-
-    confirmadas = {}
+    cambio, detener = Event(), Event()
+    servidor = iniciar_web(
+        "meteorologia.html", lambda: estado_web,
+        acciones={"cambiar-ciudad": lambda cuerpo: cambiar_ciudad_web(config, cambio, cuerpo)},
+        puerto_defecto=8400, nombre="Oficina meteorológica", solo_post_json=True,
+    )
+    if servidor is None:
+        return 1
+    hilo_consultas = Thread(target=consultar_periodicamente,
+                            args=(config, clave, url_api, publicar, cambio, detener),
+                            name="WM_W-consultas")
+    hilo_consultas.start()
     try:
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            while True:
-                inicio = time.monotonic()
-                # Volver a leer el fichero permite cambiar las ciudades en marcha.
-                correcto = mostrar_tiempo(args.ciudades, clave, executor, url_api, confirmadas, publicar)
-                if args.una_vez:
-                    return 0 if correcto else 1
-                time.sleep(max(0, INTERVALO - (time.monotonic() - inicio)))
+        try:
+            menu(config, cambio)
+        except EOFError:
+            print("[WM_W] Sin teclado. Puedes cambiar las ciudades desde el panel web o el fichero JSON.", flush=True)
+            detener.wait()
     except KeyboardInterrupt:
-        return 0
+        pass
+    finally:
+        detener.set()
+        cambio.set()
+        hilo_consultas.join()
+        servidor.shutdown()
+        servidor.server_close()
+    return 0
 
 
 if __name__ == "__main__":

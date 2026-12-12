@@ -41,7 +41,7 @@ Resumen:
 |---|---|---|
 | EC2 (cloud) | `docker-compose.cloud.yml` | `bash deploy/deploy_ec2.sh` (preparación de AWS: [`docs/DESPLIEGUE_AWS.md`](docs/DESPLIEGUE_AWS.md)) |
 | PC2 (WS) | `docker-compose.ws.yml` | `docker compose -f docker-compose.ws.yml up -d --build` |
-| PC1 (FO) | `docker-compose.fo.yml` | `docker compose -f docker-compose.fo.yml up -d --build` |
+| PC1 (FO y WM_W) | `docker-compose.pc1.yml` | `docker compose -f docker-compose.pc1.yml up -d --build` |
 | Más WS / FO | `nueva_ws.ps1`, `nuevo_fo.ps1` | `.\nueva_ws.ps1 WS3 "Jardín Nuevo"` · `.\nuevo_fo.ps1 FO3` |
 
 En los PCs del laboratorio, `.env` (copia de `.env.example`) con la IP de la EC2:
@@ -76,9 +76,15 @@ el clima y los avisos confirmados por Central. Puedes configurar el puerto con `
 Arranca API_Central con las estaciones dadas de alta. WM_W se conecta a `http://127.0.0.1:5000`
 por defecto. Si la API está en otra máquina, usa `--api-central URL` o la variable
 de entorno `API_CENTRAL_URL`.
-Para probar una alerta, cambia una estación en `WM_W/ciudades.json` a `Yakutsk,RU` y consulta
-`GET /api/alertas`. Al cambiarla de nuevo a una ciudad con clima favorable, la alerta se cancela.
-El fichero se puede editar con el módulo en marcha.
+En la consola de WM_W, usa **1** para ver las ciudades, **2** para cambiar la ciudad de una
+estación y **3** para añadirla al seguimiento. La estación debe estar dada de alta en Central
+para que reciba los avisos. Los cambios se guardan en `WM_W/ciudades.json` y adelantan la
+siguiente consulta sin reiniciar WM_W.
+También puedes usar **Cambiar ciudad** en el panel meteorológico. Selecciona la estación,
+escribe la nueva ciudad y pulsa **Guardar ciudad**.
+Para probar el flujo, cambia WS1 a `Oymyakon,RU` y después vuelve a una ciudad con clima
+favorable. Puedes ver las lecturas en el panel meteorológico y las alertas en
+`GET /api/alertas`. También puedes editar el fichero con el módulo en marcha.
 Usa `--una-vez` para ejecutar una sola ronda o `--ciudades ruta.json` para usar otro fichero.
 
 ## API_Central (Release 2)
@@ -92,6 +98,13 @@ los operarios conectados y los riegos en curso a través del panel en
 `http://127.0.0.1:8080/api/estado`. Si Central escucha en otra dirección o puerto,
 configura `CENTRAL_ESTADO_URL` con la URL completa de ese endpoint.
 
+Para habilitar la revocación por HTTP, configura el mismo `CENTRAL_ADMIN_TOKEN` en los
+procesos de Central y API_Central. La API recibe la autorización en la cabecera
+`Authorization: Bearer …`. Al revocar la clave, el Monitor ofrece **Reautenticar** en su
+pantalla y en la opción **3** de su consola.
+La auditoría se guarda en SQLite y en `auditoria.log` junto a la base de datos. Para usar
+otra ruta, define `AUDIT_LOG` en Central, API_Central y Registry.
+
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /api/ws` | Estaciones y estado de registro, autenticación, clave y clima |
@@ -103,6 +116,26 @@ configura `CENTRAL_ESTADO_URL` con la URL completa de ese endpoint.
 
 El PUT acepta JSON como `{"alerta": true, "temp": -2.0, "lluvia": false, "ciudad": "Yakutsk"}`.
 Envía `alerta: false` con la nueva lectura para cancelar la alerta.
+
+## Front web y PC 1 (Release 2)
+
+El Front escucha en `http://localhost:3000` y consulta API_Central cada 2 segundos.
+Para arrancarlo fuera de Docker, ejecuta `npm ci` y `npm start` en `Front/`. Usa
+`API_URL` para indicarle otro servidor. En el Compose de la nube se conecta a
+`http://api_central:5000` y comparte con Central los datos a través de API_Central.
+
+En el PC 1, configura el broker (`KAFKA_BROKER`), la URL de API_Central en la nube
+(`API_URL`) y la clave de OpenWeather (`OWM_API_KEY`) en tu `.env`. Arranca el grupo y
+abre el menú meteorológico con:
+
+```powershell
+docker compose -f docker-compose.pc1.yml up -d --build
+docker attach (docker compose -f docker-compose.pc1.yml ps -q wm_w)
+```
+
+Puedes salir de `docker attach` con Ctrl+P y Ctrl+Q sin detener WM_W. Los cambios de ciudad
+se guardan en el volumen `ciudades_wm_w` y también se pueden hacer en `http://localhost:8400`.
+Las pantallas de los cuatro operarios están en los puertos 8300 a 8303.
 
 ## Pantallas
 
@@ -190,6 +223,11 @@ python -m WM_FO.WM_FO localhost:9092 FO1
 ```
 
 O todo desde el navegador: `python lanzador.py` → `http://localhost:8000`.
+En modo local, **Arrancar todo** también inicia API_Central (5000) y la **Oficina
+meteorológica** (8400). Para WM_W basta con tener `OWM_API_KEY` en el `.env`.
+En modo remoto, indica la URL de API_Central en los ajustes de conexión.
+Si ejecutas el código desde otra copia del repositorio, puedes indicar tu carpeta habitual
+en `WM_CONFIG_DIR` para reutilizar su `.env`, sus credenciales, su SQLite y sus ciudades.
 
 Tests: `python -m pytest` (30 tests, sin Kafka: usan productores falsos y una BD temporal).
 Panel sin Central ni Kafka: `python -m tests.panel_demo`.

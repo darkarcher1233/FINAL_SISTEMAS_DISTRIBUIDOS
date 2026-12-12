@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Central · WaterManagement</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <header class="cabecera">
+    <div><p class="marca">WaterManagement</p><h1>Central de riego</h1></div>
+    <div class="conexion"><span class="punto"></span><span id="conexion" role="status">Conectando con API_Central</span></div>
+  </header>
+  <main>
+    <dl id="resumen" class="resumen">
+      <div><dt>Estaciones disponibles</dt><dd id="total-ws">—</dd></div>
+      <div><dt>Operarios conectados</dt><dd id="total-fo">—</dd></div>
+      <div><dt>Riegos en curso</dt><dd id="total-riegos">—</dd></div>
+      <div><dt>Alertas meteorológicas</dt><dd id="total-alertas">—</dd></div>
+    </dl>
+    <div id="errores" class="aviso" role="status" hidden></div>
+    <section class="panel" aria-labelledby="estaciones-titulo">
+      <div class="titulo-panel"><h2 id="estaciones-titulo">Estaciones y clima</h2><span id="ultima"></span></div>
+      <div class="tabla" tabindex="0" role="region" aria-label="Estaciones y clima">
+        <table>
+          <thead><tr><th>Estación</th><th>Estado</th><th>Registro</th><th>Autenticación</th><th>Clave</th><th>Clima de WM_W</th><th>Acción</th></tr></thead>
+          <tbody id="estaciones"><tr><td colspan="7">Cargando estaciones…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <div class="columnas">
+      <section class="panel bloque" aria-labelledby="alertas-titulo">
+        <h2 id="alertas-titulo">Alertas meteorológicas</h2>
+        <ul id="alertas" class="lista"><li>Cargando…</li></ul>
+        <details><summary>Historial de alertas</summary><ul id="historial" class="lista"></ul></details>
+      </section>
+      <section class="panel bloque" aria-labelledby="riegos-titulo">
+        <h2 id="riegos-titulo">Riegos en curso</h2>
+        <ul id="riegos" class="lista"><li>Cargando…</li></ul>
+      </section>
+    </div>
+    <div class="columnas inferiores">
+      <section class="panel bloque" aria-labelledby="operarios-titulo">
+        <h2 id="operarios-titulo">Operarios conectados</h2>
+        <ul id="operarios" class="lista"><li>Cargando…</li></ul>
+      </section>
+      <section class="panel" aria-labelledby="auditoria-titulo">
+        <div class="titulo-panel"><h2 id="auditoria-titulo">Auditoría</h2></div>
+        <div class="tabla tabla-eventos" tabindex="0" role="region" aria-label="Eventos de auditoría">
+          <table>
+            <thead><tr><th>Fecha</th><th>Evento</th><th>Origen</th><th>Detalle</th></tr></thead>
+            <tbody id="auditoria"><tr><td colspan="4">Cargando eventos…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="dialogo-revocar" aria-labelledby="revocar-titulo">
+    <form id="form-revocar">
+      <h2 id="revocar-titulo">Revocar clave</h2>
+      <p>La estación <strong id="revocar-estacion"></strong> quedará fuera de servicio hasta que el Monitor se reautentique.</p>
+      <label for="token">Token de administrador</label>
+      <input id="token" type="password" required autocomplete="off">
+      <p id="revocar-error" class="aviso" role="alert" hidden></p>
+      <div class="acciones"><button id="cancelar" type="button">Cancelar</button><button class="peligro" id="confirmar">Revocar clave</button></div>
+    </form>
+  </dialog>
+  <div id="mensaje" class="mensaje" role="status" hidden></div>
+</body>
+</html>

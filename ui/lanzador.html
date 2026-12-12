@@ -102,6 +102,7 @@ details.formulario .campo input { width: 100%; }
       </fieldset>
       <label class="campo">Sockets de CENTRAL remota<input id="aj-sockets" placeholder="IP_de_Central:5050"></label>
       <label class="campo">Panel de CENTRAL remota<input id="aj-panel" placeholder="http://IP_de_Central:8080"></label>
+      <label class="campo">API_Central remota para WM_W<input id="aj-api" type="url" placeholder="http://IP_de_Central:5000"></label>
       <button class="boton">Guardar ajustes</button>
       <p class="tenue" style="margin:0;font-size:.85rem">Se aplican a los procesos que arranques o reinicies después.</p>
     </form>
@@ -120,7 +121,8 @@ details.formulario .campo input { width: 100%; }
 <script>
 let datos = null, verRegistro = false, ajustesCargados = false;
 const ESTADO_PROCESO = {en_marcha: ['ok', 'en marcha'], parado: ['', 'parado'], error: ['mal', 'terminó con error']};
-const CONSOLA = {engine: 'del engine', monitor: 'del monitor', operario: 'del operario', central: 'de CENTRAL'};
+const CONSOLA = {engine: 'del engine', monitor: 'del monitor', operario: 'del operario', central: 'de CENTRAL',
+  wm_w: 'de WM_W', api_central: 'de API_Central'};
 
 function vistaActual() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'central';
@@ -136,10 +138,20 @@ function resumenGrupo(procesos) {
   return ['', 'parado'];
 }
 
-function urlDe(p) { return `http://${location.hostname}:${p.web}/`; }
+function urlDe(p, ruta = '/') { return `http://${location.hostname}:${p.web}${ruta}`; }
 
 /* Qué se ve en cada vista: grupo de procesos, título y paneles. */
 function modelo(d, v) {
+  if (v.tipo === 'wm_w') {
+    return d.wm_w && {grupo: 'wm_w', titulo: 'Oficina meteorológica', subtitulo: 'WM_W · Lecturas y cambios de ciudad',
+      procesos: [d.wm_w], paneles: [{titulo: 'Panel meteorológico', detalle: 'wm_w', proceso: d.wm_w}]};
+  }
+  if (v.tipo === 'api_central') {
+    return d.api_central && d.central.modo === 'local' && {
+      grupo: 'api_central', titulo: 'API_Central', subtitulo: 'Servicio web de Central',
+      procesos: [d.api_central], paneles: [{titulo: 'Estaciones en JSON', detalle: 'api_central',
+        proceso: d.api_central, ruta: '/api/ws'}]};
+  }
   if (v.tipo === 'ws') {
     const e = d.estaciones.find(x => x.id === v.id);
     return e && {grupo: `ws:${e.id}`, titulo: `Estación ${e.id}`, subtitulo: e.ubicacion, quitar: 'Quitar estación',
@@ -178,6 +190,8 @@ function pintarBarra(d, v) {
   const c = d.central;
   fijarHtml($('#nav'), `<h2>CENTRAL</h2>` +
     (c.modo === 'remota' ? item('central', 'CENTRAL remota', c.sockets, null) : item('central', 'CENTRAL', 'Panel y servidor de sockets', [c.proceso])) +
+    (c.modo === 'local' && d.api_central ? item('api_central', 'API_Central', 'Servicio web', [d.api_central]) : '') +
+    (d.wm_w ? item('wm_w', 'Oficina meteorológica', 'WM_W · Clima y ciudades', [d.wm_w]) : '') +
     `<h2>Estaciones</h2>` + (d.estaciones.map(e => item(`ws/${e.id}`, e.id, e.ubicacion, [e.monitor, e.engine])).join('') || '<p class="tenue">Ninguna todavía.</p>') +
     `<h2>Operarios</h2>` + (d.operarios.map(o => item(`fo/${o.id}`, o.id, 'Aplicación del operario', [o.proceso])).join('') || '<p class="tenue">Ninguno todavía.</p>'));
 
@@ -186,6 +200,7 @@ function pintarBarra(d, v) {
     $('#aj-broker').value = d.ajustes.broker;
     $('#aj-sockets').value = d.ajustes.sockets || '';
     $('#aj-panel').value = d.ajustes.panel || '';
+    $('#aj-api').value = d.ajustes.api || '';
     document.querySelector(`input[name=modo][value=${d.ajustes.modo}]`).checked = true;
   }
 }
@@ -214,7 +229,7 @@ function contenidoPanel(p, d) {
   if (!proc) return {clave: 'nada', html: '<div class="parado"><p class="tenue">Proceso no disponible.</p></div>'};
   if (verRegistro) return {clave: `consola|${proc.clave}|${proc.estado}`, html: `<pre class="consola" data-consola="${esc(proc.clave)}"></pre>`};
   const listo = proc.estado === 'en_marcha' && d.ahora - proc.inicio > 1.2;
-  if (listo) return {clave: `web|${proc.web}|${proc.inicio}`, html: `<iframe src="${urlDe(proc)}" title="${esc(p.titulo)}"></iframe>`};
+  if (listo) return {clave: `web|${proc.web}|${proc.inicio}`, html: `<iframe src="${urlDe(proc, p.ruta)}" title="${esc(p.titulo)}"></iframe>`};
   const [, texto] = ESTADO_PROCESO[proc.estado];
   const titulo = proc.estado === 'en_marcha' ? 'Arrancando…' : `${esc(proc.nombre)}: ${texto}`;
   const pista = proc.estado === 'error' ? 'Mira las últimas líneas de su consola para ver el motivo.' : '';
@@ -231,7 +246,7 @@ function pintarPaneles(m, d) {
     let panel = cont.children[i];
     if (!panel) { panel = document.createElement('section'); panel.className = 'panel'; cont.append(panel); }
     const {clave, html} = contenidoPanel(p, d);
-    const url = p.remota || (p.proceso && p.proceso.web ? urlDe(p.proceso) : '');
+    const url = p.remota || (p.proceso && p.proceso.web ? urlDe(p.proceso, p.ruta) : '');
     const titulo = verRegistro && p.proceso ? `Consola ${CONSOLA[p.detalle] || ''}` : p.titulo;
     // en las estaciones cada panel lleva su propio Parar/Arrancar: así se simula la caída de uno solo
     const suelto = m.procesos.length > 1 && p.proceso;
@@ -304,7 +319,8 @@ $('#form-operario').addEventListener('submit', async ev => {
 $('#form-ajustes').addEventListener('submit', async ev => {
   ev.preventDefault();
   await enviar('/api/ajustes', {broker: $('#aj-broker').value.trim(), modo: document.querySelector('input[name=modo]:checked').value,
-                                sockets: $('#aj-sockets').value.trim(), panel: $('#aj-panel').value.trim()});
+                                sockets: $('#aj-sockets').value.trim(), panel: $('#aj-panel').value.trim(),
+                                api: $('#aj-api').value.trim()});
   refrescar();
 });
 </script>

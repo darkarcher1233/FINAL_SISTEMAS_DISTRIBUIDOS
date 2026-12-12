@@ -64,10 +64,37 @@ services:
     environment:
       PANEL_PORT: "8080"                    # dentro del contenedor (escucha en 0.0.0.0)
       WATER_DB: /data/water.db              # la BD SQLite vive en el volumen
+      CENTRAL_ADMIN_TOKEN: "${CENTRAL_ADMIN_TOKEN:-}"
     volumes:
       - central_datos:/data
     stdin_open: true                        # menú de Central con docker attach
     tty: true
+
+  api_central:
+    build:
+      context: .
+      dockerfile: API_Central/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - wm_central
+    ports:
+      - "${API_PORT:-5000}:5000"
+    environment:
+      WATER_DB: /data/water.db
+      CENTRAL_ESTADO_URL: http://wm_central:8080/api/estado
+      CENTRAL_ADMIN_TOKEN: "${CENTRAL_ADMIN_TOKEN:-}"
+    volumes:
+      - central_datos:/data
+
+  front:
+    build: ./Front
+    restart: unless-stopped
+    depends_on:
+      - api_central
+    ports:
+      - "${FRONT_PORT:-3000}:3000"
+    environment:
+      API_URL: http://api_central:5000
 
 volumes:
   kafka_datos:

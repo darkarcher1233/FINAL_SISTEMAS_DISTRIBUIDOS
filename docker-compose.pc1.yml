@@ -1,0 +1,23 @@
+name: wm-pc1
+
+include:
+  - docker-compose.fo.yml
+
+services:
+  wm_w:
+    build:
+      context: .
+      dockerfile: WM_W/Dockerfile
+    ports:
+      - "${WM_W_PORT:-8400}:8400"
+    environment:
+      API_CENTRAL_URL: "${API_URL:?Configura API_URL en el .env}"
+      OWM_API_KEY: "${OWM_API_KEY:?Configura OWM_API_KEY en el .env}"
+    volumes:
+      - ciudades_wm_w:/data
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+volumes:
+  ciudades_wm_w:

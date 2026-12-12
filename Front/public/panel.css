@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light;
+  --fondo: #f0f3f5;
+  --superficie: #fff;
+  --tinta: #153139;
+  --suave: #50636a;
+  --borde: #d7e1e3;
+  --verde: #17684a;
+  --azul: #174e67;
+  --rojo: #a32939;
+  font: 16px/1.45 system-ui, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--fondo); color: var(--tinta); }
+h1, h2, p, dl, dd { margin: 0; }
+.cabecera { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 1.25rem;
+  padding: 1.5rem max(1.25rem, calc((100% - 1250px)/2)); background: #102f3a; color: white; }
+.marca { color: #a5dad6; font-weight: 650; }
+h1 { font-size: clamp(1.8rem, 3vw, 2.45rem); letter-spacing: -.035em; }
+h2 { font-size: 1.1rem; }
+.conexion { color: #d2e5e9; display: flex; gap: .55rem; align-items: center; padding-bottom: .3rem; }
+.punto { width: .62rem; height: .62rem; border-radius: 50%; background: #fac375; }
+.conexion[data-estado="ok"] .punto { background: #70d7a8; }
+main { max-width: 1290px; margin: auto; padding: 1.25rem 1.25rem 2.5rem; }
+.resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .8rem; margin-bottom: 1rem; }
+.resumen div, .panel { border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie); }
+.resumen div { padding: .8rem 1rem; }
+.resumen dt, #ultima, small { color: var(--suave); }
+.resumen dd { font-size: 1.6rem; font-weight: 720; font-variant-numeric: tabular-nums; }
+.titulo-panel { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; padding: 1rem; }
+.tabla { overflow: auto; }
+.tabla-eventos { max-height: 22rem; }
+table { border-collapse: collapse; width: 100%; text-align: left; }
+th, td { padding: .75rem 1rem; border-top: 1px solid var(--borde); vertical-align: middle; }
+thead th { background: #f5f8f8; color: var(--suave); font-size: .82rem; white-space: nowrap; }
+.tabla-eventos th, .tabla-eventos td { padding: .65rem .8rem; }
+.tabla-eventos td:last-child { min-width: 10rem; overflow-wrap: anywhere; }
+td small { display: block; }
+.etiqueta { border-radius: 5px; background: #e8edef; padding: .21rem .48rem; font-size: .83rem; font-weight: 650; white-space: nowrap; }
+.etiqueta.ok { background: #daefe7; color: var(--verde); }
+.etiqueta.info { background: #dceef6; color: var(--azul); }
+.etiqueta.alerta { background: #fae3e7; color: var(--rojo); }
+.etiqueta.avisar { background: #f9edd8; color: #7d4a0b; }
+.columnas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem; align-items: start; }
+.inferiores { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.bloque { padding: 1rem; }
+.lista { padding: 0; margin: .5rem 0 0; list-style: none; }
+.lista li { padding: .55rem 0; border-top: 1px solid var(--borde); }
+.lista small { display: block; margin-top: .2rem; }
+progress { display: block; width: 100%; margin-top: .4rem; accent-color: var(--verde); }
+summary { margin-top: .65rem; cursor: pointer; color: var(--azul); }
+button, input { font: inherit; }
+button { cursor: pointer; padding: .38rem .65rem; border-radius: 6px; border: 1px solid var(--borde); background: white; color: var(--azul); white-space: nowrap; }
+button:disabled { opacity: .46; cursor: not-allowed; }
+button.peligro { color: var(--rojo); border-color: #e3b8c0; }
+button.peligro:hover:not(:disabled) { background: #fae3e7; }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #1977a1; outline-offset: 3px; }
+.aviso { background: #fae3e7; color: var(--rojo); padding: .7rem .8rem; border-radius: 6px; margin-bottom: 1rem; }
+.mensaje { position: fixed; right: 1rem; bottom: 1rem; background: #123849; color: #fff; padding: .8rem 1rem; border-radius: 6px; }
+dialog { max-width: min(440px, calc(100% - 2rem)); border: 1px solid var(--borde); border-radius: 10px; padding: 1.25rem; color: var(--tinta); }
+dialog::backdrop { background: #102f3a77; }
+dialog p, dialog label { display: block; margin: .75rem 0; }
+input { width: 100%; padding: .45rem; border: 1px solid var(--borde); border-radius: 6px; }
+.acciones { margin-top: 1rem; display: flex; justify-content: flex-end; gap: .5rem; }
+@media (max-width: 760px) {
+  .columnas, .inferiores { grid-template-columns: 1fr; }
+  .resumen { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  td, th { padding-inline: .7rem; }
+}
