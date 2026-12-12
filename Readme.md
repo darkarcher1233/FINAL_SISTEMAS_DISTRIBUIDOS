@@ -41,7 +41,7 @@ Resumen:
 |---|---|---|
 | EC2 (cloud) | `docker-compose.cloud.yml` | `bash deploy/deploy_ec2.sh` (preparación de AWS: [`docs/DESPLIEGUE_AWS.md`](docs/DESPLIEGUE_AWS.md)) |
 | PC2 (WS) | `docker-compose.ws.yml` | `docker compose -f docker-compose.ws.yml up -d --build` |
-| PC1 (FO) | `docker-compose.fo.yml` | `docker compose -f docker-compose.fo.yml up -d --build` |
+| PC1 (FO y WM_W) | `docker-compose.pc1.yml` | `docker compose -f docker-compose.pc1.yml up -d --build` |
 | Más WS / FO | `nueva_ws.ps1`, `nuevo_fo.ps1` | `.\nueva_ws.ps1 WS3 "Jardín Nuevo"` · `.\nuevo_fo.ps1 FO3` |
 
 En los PCs del laboratorio, `.env` (copia de `.env.example`) con la IP de la EC2:
@@ -116,6 +116,26 @@ otra ruta, define `AUDIT_LOG` en Central, API_Central y Registry.
 
 El PUT acepta JSON como `{"alerta": true, "temp": -2.0, "lluvia": false, "ciudad": "Yakutsk"}`.
 Envía `alerta: false` con la nueva lectura para cancelar la alerta.
+
+## Front web y PC 1 (Release 2)
+
+El Front escucha en `http://localhost:3000` y consulta API_Central cada 2 segundos.
+Para arrancarlo fuera de Docker, ejecuta `npm ci` y `npm start` en `Front/`. Usa
+`API_URL` para indicarle otro servidor. En el Compose de la nube se conecta a
+`http://api_central:5000` y comparte con Central los datos a través de API_Central.
+
+En el PC 1, configura el broker (`KAFKA_BROKER`), la URL de API_Central en la nube
+(`API_URL`) y la clave de OpenWeather (`OWM_API_KEY`) en tu `.env`. Arranca el grupo y
+abre el menú meteorológico con:
+
+```powershell
+docker compose -f docker-compose.pc1.yml up -d --build
+docker attach (docker compose -f docker-compose.pc1.yml ps -q wm_w)
+```
+
+Puedes salir de `docker attach` con Ctrl+P y Ctrl+Q sin detener WM_W. Los cambios de ciudad
+se guardan en el volumen `ciudades_wm_w` y también se pueden hacer en `http://localhost:8400`.
+Las pantallas de los cuatro operarios están en los puertos 8300 a 8303.
 
 ## Pantallas
 

@@ -77,7 +77,8 @@ def create_app():
 
     @app.get("/api/alertas")
     def alertas():
-        return jsonify(db.get_alertas_clima())
+        limite = request.args.get("n", -1, type=int)
+        return jsonify(db.get_alertas_clima(limite_historial=limite))
 
     @app.get("/api/auditoria")
     def auditoria():

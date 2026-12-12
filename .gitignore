@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+node_modules/
 
 # Base de datos local (cada uno la suya; en Railway vive en un volumen)
 *.db
