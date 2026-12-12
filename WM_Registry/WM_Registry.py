@@ -20,6 +20,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from WM_Central.db import baja_ws, crear_tablas, get_ws, registrar_ws
+from common.audit import audit
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 CERT = os.path.join(DIR, "cert.pem")
@@ -72,6 +73,7 @@ class Handler(BaseHTTPRequestHandler):
         # nunca lleva '#', que separa los campos de REG en el socket con Central
         password = secrets.token_urlsafe(16)
         registrar_ws(datos["id"], datos["ubicacion"], password)
+        audit("REGISTRO", datos["id"], self.client_address[0], {"ubicacion": datos["ubicacion"]})
         self._responder(201, {"id": datos["id"], "ubicacion": datos["ubicacion"], "password": password})
 
     def do_GET(self):
@@ -99,6 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             self._responder(404, {"error": "WS no registrada"})
             return
 
+        audit("BAJA", id_ws, self.client_address[0])
         self._responder(200, {"id": id_ws})
 
 

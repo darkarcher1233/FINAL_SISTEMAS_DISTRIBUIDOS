@@ -65,7 +65,7 @@ def opcion_baja(ws_id):
 
 def menu(ws_id, ubicacion):
     """Menú de consola. Si no hay teclado, el Monitor sigue funcionando sin menú."""
-    ayuda = "1 registrarse en Registry  2 darse de baja  0 salir"
+    ayuda = "1 registrarse en Registry  2 darse de baja  3 reautenticarse  0 salir"
     print(ayuda)
     while True:
         try:
@@ -74,6 +74,9 @@ def menu(ws_id, ubicacion):
                 opcion_registrarse(ws_id, ubicacion)
             elif opcion == "2":
                 opcion_baja(ws_id)
+            elif opcion == "3":
+                if not monitor_central.solicitar_reautenticacion():
+                    avisar("Central no ha revocado la clave")
             elif opcion == "0":
                 return
             else:
@@ -116,6 +119,7 @@ def main():
             "central": f"{ip_central}:{puerto_central}",
             "con_central": monitor_central.estado["conectada"],
             "autenticado": monitor_central.estado["autenticado"],
+            "clave_revocada": monitor_central.estado["clave_revocada"],
             "error_central": monitor_central.estado["ultimo_error"],
             "engine": monitor_engine.estado["engine"],
             "salud_ok": monitor_engine.estado["salud_ok"],
@@ -123,7 +127,13 @@ def main():
             "eventos": eventos.lista(),
         }
 
-    iniciar_web("monitor.html", estado_web, puerto_defecto=8100, nombre=f"Pantalla del monitor {ws_id}")
+    def reautenticar(_cuerpo):
+        if not monitor_central.solicitar_reautenticacion():
+            raise ValueError("Central no ha revocado la clave")
+        return {"ok": True, "mensaje": "Reautenticación solicitada"}
+
+    iniciar_web("monitor.html", estado_web, {"reautenticar": reautenticar}, puerto_defecto=8100,
+                nombre=f"Pantalla del monitor {ws_id}", solo_post_json=True)
 
     def servidor_engine():
         try:

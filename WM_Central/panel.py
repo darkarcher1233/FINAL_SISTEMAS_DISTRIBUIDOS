@@ -69,7 +69,7 @@ def foto_estado(estaciones, lock, eventos, central, operarios, totales=None):
     }
 
 
-def iniciar_panel(estado_fn, acciones, puerto=None):
+def iniciar_panel(estado_fn, acciones, puerto=None, *, acciones_privadas=None):
     """Arranca el panel en un hilo daemon y devuelve el servidor (None si el puerto está ocupado).
 
     estado_fn = función sin argumentos que devuelve foto_estado(...)
@@ -79,4 +79,4 @@ def iniciar_panel(estado_fn, acciones, puerto=None):
     if puerto is None:
         puerto = int(os.environ.get("PANEL_PORT", "8080"))
     return iniciar_web("central.html", estado_fn, acciones, puerto=puerto, nombre="Panel web de Central",
-                       extras={"/panel.html": "panel.html"})
+                       extras={"/panel.html": "panel.html"}, acciones_privadas=acciones_privadas)

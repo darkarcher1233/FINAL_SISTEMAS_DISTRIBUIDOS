@@ -90,6 +90,7 @@ motivo: str | None = None   # motivo con el que acabará el riego actual
 riego: dict | None = None   # datos del riego en curso para la pantalla
 con_monitor = False
 clave: str | None = None   # clave de cifrado de Central; la pasa el Monitor (CLAVE#...)
+clave_revocada = False
 kafka_ok = False
 ultimo_estado_central = 0.0   # time.time() del último ESTADO_WS recibido de Central
 _fines_lock = threading.Lock()
@@ -197,7 +198,7 @@ def responder_health_check(sock):
     CLAVE#<clave>: se guarda la clave de cifrado de Central. No se responde: el Monitor
     espera una sola respuesta por cada HC. Si había una orden de clima pendiente (llegó antes
     que la clave), se aplica ahora."""
-    global clave, token_clima_pendiente
+    global clave, clave_revocada, token_clima_pendiente
     sock.settimeout(SIN_HC)
     while True:
         msg = common.sockets_utils.recibir(sock)
@@ -207,9 +208,17 @@ def responder_health_check(sock):
             with estado_lock:
                 hay_averia = averia
             common.sockets_utils.enviar(sock, "KO" if hay_averia else "OK")
+        elif msg == "CLAVE_REVOCADA":
+            with estado_lock:
+                clave = None
+                clave_revocada = True
+                token_clima_pendiente = None
+            parar_riego("CLAVE_REVOCADA")
+            log("Clave revocada: estación fuera de servicio", "AVISO")
         elif msg.startswith("CLAVE#"):
             with estado_lock:
                 clave = msg.split("#", 1)[1]   # "CLAVE#abc" -> "abc"
+                clave_revocada = False
                 pendiente, token_clima_pendiente = token_clima_pendiente, None
                 clave_nueva = clave
             log("clave de cifrado recibida del Monitor", "OK")   # la clave no se escribe en el log
@@ -344,7 +353,7 @@ def regar(duracion: int, operario: str, broker: str):
         os.remove(_ruta_riego())   # el riego ya no está "en curso"
     except OSError:
         pass
-    nivel = "ALERTA" if motivo_actual in ("FUGA", "BLOQUEO", "MONITOR") else "OK"
+    nivel = "ALERTA" if motivo_actual in ("FUGA", "BLOQUEO", "MONITOR", "CLAVE_REVOCADA") else "OK"
     log(f"FIN motivo={motivo_actual} volumen={volumen:.3f} L duracion={duracion_real}s", nivel)
 
     with estado_lock:
@@ -360,6 +369,9 @@ def iniciar_riego(duracion: int, operario: str, broker: str) -> bool:
     with estado_lock:
         if not con_monitor:
             log("orden de riego ignorada: WS averiada (sin monitor)", "AVISO")
+            return False
+        if clave_revocada:
+            log("orden de riego ignorada: clave revocada", "AVISO")
             return False
         if bloqueada or bloqueada_clima:
             causa = " por alerta climática" if bloqueada_clima else ""
@@ -551,7 +563,9 @@ def vigilar_central():
 # ---------------------- Pantalla web -----------------------------------------
 def estado_web():
     with estado_lock:
-        if averia:
+        if clave_revocada:
+            estado = "FUERA_SERVICIO"
+        elif averia:
             estado = "FUGA"
         elif bloqueada:
             estado = "FUERA_SERVICIO"
@@ -566,6 +580,7 @@ def estado_web():
             "ws_id": ws_id, "ubicacion": ubicacion, "monitor": monitor_dir, "con_monitor": con_monitor,
             "kafka": kafka_ok, "central": central_ok(), "bloqueada": bloqueada, "averia": averia, "estado": estado,
             "alerta_clima": bloqueada_clima,
+            "clave_revocada": clave_revocada,
             "riego": r, "eventos": eventos.lista(),
         }
 

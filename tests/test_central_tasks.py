@@ -249,19 +249,15 @@ def test_fin_por_fuga_deja_la_ws_en_fuga_aunque_el_monitor_avise_despues():
     assert estaciones["ws-f"]["estado"] == "FUGA"
 
 
-def test_bd_nueva_trae_ws1_a_ws4_desconectadas():
-    nombres = {ws_id: (ubic, estado) for ws_id, ubic, estado in db.get_estaciones()}
-    assert nombres["WS1"] == ("Parque Norte", DESCONECTADA)
-    assert nombres["WS2"] == ("Parque Sur", DESCONECTADA)
-    assert nombres["WS3"] == ("Parque Este", DESCONECTADA)
-    assert nombres["WS4"] == ("Parque Oeste", DESCONECTADA)
+def test_bd_nueva_espera_el_alta_de_estaciones():
+    assert db.get_estaciones() == []
 
 
 def test_autenticar_deniega_ws_no_registrada():
     estaciones.clear()
     conexiones.clear()
 
-    assert autenticar_ws(object(), "WS99", "Parque X") == "WS no registrada"
+    assert autenticar_ws(object(), "WS99", "Parque X", "pw") == ("NO_REGISTRADA", None)
     assert "WS99" not in estaciones
 
 
@@ -269,22 +265,21 @@ def test_alta_y_despues_autenticacion_aceptada():
     estaciones.clear()
     conexiones.clear()
 
-    assert alta_ws("WS3", "Jardín de prueba") is None
-    assert estaciones["WS3"]["estado"] == DESCONECTADA
-    assert alta_ws("WS3", "Otro") == "WS3 ya está dada de alta"
-
-    assert autenticar_ws(object(), "WS3", "Jardín de prueba") is None
+    db.registrar_ws("WS3", "Jardín de prueba", "pw")
+    assert autenticar_ws(object(), "WS3", "Jardín de prueba", "incorrecta") == ("CREDENCIALES", None)
+    error, clave = autenticar_ws(object(), "WS3", "Jardín de prueba", "pw")
+    assert error is None and clave
     assert estaciones["WS3"]["estado"] == DISPONIBLE
 
 
 def test_autenticar_deniega_ws_ya_conectada_desde_otro_monitor():
     estaciones.clear()
     conexiones.clear()
-    alta_ws("WS4", "Rotonda")
+    db.registrar_ws("WS4", "Rotonda", "pw")
     primero, segundo = object(), object()
 
-    assert autenticar_ws(primero, "WS4", "Rotonda") is None
-    assert autenticar_ws(segundo, "WS4", "Rotonda") == "WS ya conectada desde otro Monitor"
+    assert autenticar_ws(primero, "WS4", "Rotonda", "pw")[0] is None
+    assert autenticar_ws(segundo, "WS4", "Rotonda", "pw") == ("WS ya conectada desde otro Monitor", None)
     assert conexiones["WS4"] is primero
 
 

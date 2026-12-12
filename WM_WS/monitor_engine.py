@@ -8,7 +8,7 @@ QUÉ HACE
         1. Abre un socket servidor en <puerto> y espera a que se conecte WM_WS_E.
         2. Nada más conectarse, le envía  ID#<ws_id>#<ubicacion>  (el Engine recibe su ID
            del Monitor, tal como pide el enunciado; la ubicación es para su pantalla).
-        3. Si Central ha dado una clave nueva (monitor_central.clave_de_sesion()), envía
+        3. Si Central ha dado una clave nueva (monitor_central.sesion_engine()), envía
            CLAVE#<clave> (sin respuesta). Así el Engine la recibe aunque se conecte antes o
            después del REG, y también la nueva tras cada reconexión con Central.
         4. Bucle cada 1 s: envía  HC  y espera la respuesta con sock.settimeout(2)
@@ -61,9 +61,14 @@ def _vigilar(conn):
    """Health check cada segundo mientras el Engine siga conectado.
    Antes de cada HC, si Central ha dado una clave nueva, se la pasa al Engine: CLAVE#<clave>."""
    clave_enviada = None   # Engine recién conectado: todavía no tiene clave
+   revocacion_enviada = 0
    while True:
       try:
-         clave = monitor_central.clave_de_sesion()   # None si no hay sesión con Central
+         clave, revocaciones = monitor_central.sesion_engine()
+         if revocaciones != revocacion_enviada:
+            common.sockets_utils.enviar(conn, "CLAVE_REVOCADA")
+            clave_enviada = None
+            revocacion_enviada = revocaciones
          if clave and clave != clave_enviada:
             common.sockets_utils.enviar(conn, f"CLAVE#{clave}")   # el Engine no responde a CLAVE
             clave_enviada = clave

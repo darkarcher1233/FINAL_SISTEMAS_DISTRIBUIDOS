@@ -36,6 +36,7 @@ main { display: flex; flex-direction: column; gap: 20px; padding: 20px var(--mar
       <h3>CENTRAL</h3>
       <p id="central">–</p>
       <p class="tenue" id="central-dir"></p>
+      <button class="boton" id="reautenticar" type="button" hidden>Reautenticar</button>
     </section>
     <section class="bloque enlace">
       <h3>Engine de la estación</h3>
@@ -67,14 +68,19 @@ function pintar(d) {
 
   fijarHtml($('#central'), d.con_central
     ? '<span class="punto ok"></span>Autenticada (REG aceptado); el socket sigue abierto'
-    : `<span class="punto mal"></span>${esc(d.error_central || 'Imposible conectar con WM_Central')}. Reintentando…`);
+    : `<span class="punto mal"></span>${esc(d.error_central || 'Imposible conectar con WM_Central')}`);
+  $('#reautenticar').hidden = !d.clave_revocada;
   $('#central-dir').textContent = d.central;
   fijarHtml($('#engine'), d.engine
     ? `<span class="punto ok"></span>Conectado desde ${esc(d.engine)}`
     : '<span class="punto mal"></span>No conectado');
   pintarEventos($('#eventos'), d.eventos);
 }
-sondear('/api/estado', pintar, 'el monitor');
+const refrescar = sondear('/api/estado', pintar, 'el monitor');
+$('#reautenticar').addEventListener('click', async () => {
+  await enviar('/api/reautenticar');
+  refrescar();
+});
 </script>
 </body>
 </html>

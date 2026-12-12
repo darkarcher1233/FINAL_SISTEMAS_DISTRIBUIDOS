@@ -89,8 +89,8 @@ function pintar(d) {
     `<h2>Estaciones</h2>` + (d.estaciones.map(e => {
       const fueraPorClima = e.estado === 'FUERA_SERVICIO' && e.alerta_clima;
       const sub = e.alerta_clima && !fueraPorClima ? e.ubicacion + ' · Alerta climática' : e.ubicacion;
-      return item(`data-ws="${esc(e.id)}"`, e.id, sub, fueraPorClima ? '' : PUNTO[e.estado] ?? '',
-        fueraPorClima ? 'Fuera de servicio por clima' : ETIQUETA[e.estado] || e.estado, e.id === seleccion);
+      const estado = e.clave_revocada ? 'Clave revocada' : fueraPorClima ? 'Fuera de servicio por clima' : ETIQUETA[e.estado] || e.estado;
+      return item(`data-ws="${esc(e.id)}"`, e.id, sub, fueraPorClima || e.clave_revocada ? '' : PUNTO[e.estado] ?? '', estado, e.id === seleccion);
     }).join('')
       || '<p class="tenue">Ninguna todavía.</p>') +
     `<h2>Operarios</h2>` + (d.operarios.map(o =>

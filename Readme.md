@@ -76,9 +76,15 @@ el clima y los avisos confirmados por Central. Puedes configurar el puerto con `
 Arranca API_Central con las estaciones dadas de alta. WM_W se conecta a `http://127.0.0.1:5000`
 por defecto. Si la API está en otra máquina, usa `--api-central URL` o la variable
 de entorno `API_CENTRAL_URL`.
-Para probar una alerta, cambia una estación en `WM_W/ciudades.json` a `Yakutsk,RU` y consulta
-`GET /api/alertas`. Al cambiarla de nuevo a una ciudad con clima favorable, la alerta se cancela.
-El fichero se puede editar con el módulo en marcha.
+En la consola de WM_W, usa **1** para ver las ciudades, **2** para cambiar la ciudad de una
+estación y **3** para añadirla al seguimiento. La estación debe estar dada de alta en Central
+para que reciba los avisos. Los cambios se guardan en `WM_W/ciudades.json` y adelantan la
+siguiente consulta sin reiniciar WM_W.
+También puedes usar **Cambiar ciudad** en el panel meteorológico. Selecciona la estación,
+escribe la nueva ciudad y pulsa **Guardar ciudad**.
+Para probar el flujo, cambia WS1 a `Oymyakon,RU` y después vuelve a una ciudad con clima
+favorable. Puedes ver las lecturas en el panel meteorológico y las alertas en
+`GET /api/alertas`. También puedes editar el fichero con el módulo en marcha.
 Usa `--una-vez` para ejecutar una sola ronda o `--ciudades ruta.json` para usar otro fichero.
 
 ## API_Central (Release 2)
@@ -91,6 +97,13 @@ Usa el mismo `WATER_DB` que Central (por defecto `water.db`). La API consulta
 los operarios conectados y los riegos en curso a través del panel en
 `http://127.0.0.1:8080/api/estado`. Si Central escucha en otra dirección o puerto,
 configura `CENTRAL_ESTADO_URL` con la URL completa de ese endpoint.
+
+Para habilitar la revocación por HTTP, configura el mismo `CENTRAL_ADMIN_TOKEN` en los
+procesos de Central y API_Central. La API recibe la autorización en la cabecera
+`Authorization: Bearer …`. Al revocar la clave, el Monitor ofrece **Reautenticar** en su
+pantalla y en la opción **3** de su consola.
+La auditoría se guarda en SQLite y en `auditoria.log` junto a la base de datos. Para usar
+otra ruta, define `AUDIT_LOG` en Central, API_Central y Registry.
 
 | Método y ruta | Respuesta |
 |---|---|

@@ -35,18 +35,39 @@ _lock = threading.Lock()
 _conexion_central = None
 _ws_id = None
 clave = None   # clave de cifrado que da Central en cada REG aceptado (solo en memoria)
+_revocaciones = 0
 _parar = threading.Event()
+_reautenticar = threading.Event()
 
 al_registrar = None   # callback sin argumentos tras cada REG aceptado
 avisar = print        # WM_WS_M la cambia para que los avisos salgan también en su pantalla
 
 # Para la pantalla web: conectada = hay socket abierto y aceptado; autenticado = alguna vez OK
-estado = {"conectada": False, "autenticado": False, "central": "", "ultimo_error": ""}
+estado = {"conectada": False, "autenticado": False, "central": "", "ultimo_error": "", "clave_revocada": False}
 
 
-def clave_de_sesion():
+def sesion_engine():
   with _lock:
-    return clave if _conexion_central is not None else None
+    clave_actual = clave if _conexion_central is not None else None
+    return clave_actual, _revocaciones
+
+
+def solicitar_reautenticacion():
+  if not estado["clave_revocada"]:
+    return False
+  _reautenticar.set()
+  avisar("Reautenticación solicitada")
+  return True
+
+
+def _marcar_revocada():
+  global clave, _revocaciones
+  with _lock:
+    clave = None
+    if not estado["clave_revocada"]:
+      _revocaciones += 1
+    estado.update(conectada=False, autenticado=False, clave_revocada=True,
+                  ultimo_error="Clave revocada por Central. Reautentica desde el Monitor.")
 
 
 def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
@@ -66,13 +87,20 @@ def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
     return False
 
   conexion = None
+  manual = _reautenticar.is_set()
   try:
     conexion = socket.create_connection((ip_central, puerto), timeout=5)
-    enviar(conexion, f"REG#{ws_id}#{ubicacion}#{password}")
+    tipo = "REAUTENTICAR" if manual else "REG"
+    enviar(conexion, f"{tipo}#{ws_id}#{ubicacion}#{password}")
     respuesta = recibir(conexion)
     if respuesta is None or not respuesta.startswith("OK#"):
       motivo = (respuesta or "sin respuesta").split("#", 1)[-1]   # "ERROR#CREDENCIALES" -> motivo
-      estado["ultimo_error"] = f"WM_Central ha denegado el registro de {ws_id}: {motivo}"
+      if manual and respuesta is not None:
+        _reautenticar.clear()
+      if motivo == "CLAVE_REVOCADA":
+        _marcar_revocada()
+      else:
+        estado["ultimo_error"] = f"WM_Central ha denegado el registro de {ws_id}: {motivo}"
       conexion.close()
       if not silencioso:
         avisar(estado["ultimo_error"])
@@ -91,10 +119,11 @@ def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
     _conexion_central = conexion
     _ws_id = ws_id
     clave = respuesta.split("#", 1)[1]   # "OK#abc" -> "abc"
+    estado.update(conectada=True, autenticado=True, clave_revocada=False, ultimo_error="")
   if conexion_anterior is not None:
     conexion_anterior.close()
 
-  estado.update(conectada=True, autenticado=True, ultimo_error="")
+  _reautenticar.clear()
   avisar(f"WS {ws_id} autenticada en WM_Central ({ip_central}:{puerto}).")
   if al_registrar is not None:
     al_registrar()
@@ -102,10 +131,14 @@ def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
 
 
 def _esperar_cierre(conexion):
-  """Bloquea hasta que Central cierre el socket (Central no envía nada después del OK)."""
+  """Espera la desconexión o el aviso de que la sesión ha sido revocada."""
+  if conexion is None:
+    return
   try:
-    while recibir(conexion) is not None:
-      pass
+    while (mensaje := recibir(conexion)) is not None:
+      if mensaje == "CLAVE_REVOCADA":
+        _marcar_revocada()
+        return
   except (OSError, ValueError):
     pass
 
@@ -133,6 +166,8 @@ def mantener_conexion(ip_central, puerto, ws_id, ubicacion):
   threading.Thread(target=_latido, daemon=True).start()
   ultimo_aviso = ""
   while not _parar.is_set():
+    if estado["clave_revocada"] and not _reautenticar.wait(REINTENTO):
+      continue
     if not registrar(ip_central, puerto, ws_id, ubicacion, silencioso=True):
       if estado["ultimo_error"] != ultimo_aviso:
         ultimo_aviso = estado["ultimo_error"]
@@ -148,7 +183,12 @@ def mantener_conexion(ip_central, puerto, ws_id, ubicacion):
     with _lock:
       if _conexion_central is conexion:
         _conexion_central = None
+    if conexion is not None:
+      conexion.close()
     estado["conectada"] = False
+    if estado["clave_revocada"]:
+      avisar(estado["ultimo_error"])
+      continue
     estado["ultimo_error"] = "Conexión con WM_Central perdida"
     avisar(f"Conexión con WM_Central perdida. Se reintenta cada {REINTENTO} s")
     _parar.wait(REINTENTO)
@@ -195,6 +235,7 @@ def cerrar_conexion():
   global _conexion_central, _ws_id
 
   _parar.set()
+  _reautenticar.set()
   with _lock:
     conexion = _conexion_central
     _conexion_central = None

@@ -5,12 +5,15 @@ import math
 import os
 import sqlite3
 from http.client import HTTPException
-from urllib.request import urlopen
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 
 from WM_Central import db
+from common.admin import autorizado
+from common.audit import audit
 
 
 def leer_estado_central(url):
@@ -31,6 +34,7 @@ def create_app():
     @app.errorhandler(sqlite3.Error)
     def error_sqlite(exc):
         app.logger.error("Error en SQLite", exc_info=exc)
+        audit("ERROR", "API_Central", request.remote_addr, {"motivo": "SQLite", "ruta": request.path})
         return jsonify(error="No se pudo completar la operación en SQLite."), 500
 
     @app.get("/api/ws")
@@ -85,6 +89,29 @@ def create_app():
             return jsonify(error="n debe ser un entero positivo válido."), 400
         return jsonify(db.get_auditoria(limite))
 
+    @app.delete("/api/ws/<ws_id>/clave")
+    def revocar_clave(ws_id):
+        cabecera = request.headers.get("Authorization")
+        if not autorizado(cabecera):
+            return jsonify(ok=False, error="Se requiere autorización de administrador"), 403
+        url = urljoin(app.config["CENTRAL_ESTADO_URL"], "/api/revocar-clave")
+        peticion = Request(
+            url, method="POST",
+            data=json.dumps({"ws_id": ws_id, "ip": request.remote_addr}).encode(),
+            headers={"Authorization": cabecera, "Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(peticion, timeout=5) as respuesta:
+                resultado = json.load(respuesta)
+            if not isinstance(resultado, dict) or not isinstance(resultado.get("ok"), bool):
+                raise ValueError("Respuesta de revocación inválida")
+        except (OSError, HTTPException, ValueError):
+            audit("ERROR", "API_Central", request.remote_addr, {"motivo": "Revocación sin respuesta", "ws_id": ws_id})
+            return jsonify(ok=False, error="Central no pudo confirmar la revocación."), 503
+        if resultado.get("ok"):
+            return jsonify(ok=True, ws_id=ws_id)
+        return jsonify(ok=False, error=resultado.get("error", "Central denegó la revocación.")), resultado.get("codigo", 503)
+
     @app.put("/api/lectura-clima/<ws_id>")
     def lectura_clima(ws_id):
         lectura = request.get_json(silent=True)
@@ -126,9 +153,12 @@ def create_app():
         if not temperatura_valida:
             return jsonify(error="temp debe ser un número finito."), 400
 
-        guardada = db.guardar_estado_clima(ws_id, alerta, float(temp), lluvia, ciudad.strip())
-        if not guardada:
+        cambio = db.guardar_estado_clima(ws_id, alerta, float(temp), lluvia, ciudad.strip())
+        if cambio is None:
             return jsonify(error="Estación no encontrada."), 404
+        if cambio:
+            audit("ALERTA_CLIMA" if alerta else "ALERTA_CANCELADA", "WM_W", request.remote_addr,
+                  {"ws_id": ws_id, "temp": temp, "ciudad": ciudad.strip(), "lluvia": lluvia})
         return jsonify(ws_id=ws_id, alerta_clima=alerta)
 
     return app

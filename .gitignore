@@ -6,6 +6,7 @@ venv/
 
 # Base de datos local (cada uno la suya; en Railway vive en un volumen)
 *.db
+auditoria.log
 
 # Configuración con IPs y secretos
 .env

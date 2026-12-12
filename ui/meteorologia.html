@@ -29,6 +29,11 @@ main { max-width: 1280px; margin: auto; padding: 28px var(--margen) 48px; }
 .confirmacion dt { color: var(--tenue); font-size: .86rem; }
 .confirmacion dd { margin: 3px 0 0; font-weight: 600; }
 .error-config { border-left: 3px solid var(--fuga); margin: 0 0 18px; }
+.cambio-ciudad { margin: 0 0 24px; }
+.cambio-ciudad h2 { font-size: 1.2rem; margin-bottom: 12px; }
+.campos-ciudad { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.campos-ciudad .campo input, .campos-ciudad .campo select { width: 100%; }
+.campos-ciudad .ciudad-nueva { flex: 1 1 220px; }
 </style>
 </head>
 <body>
@@ -50,6 +55,18 @@ main { max-width: 1280px; margin: auto; padding: 28px var(--margen) 48px; }
     <div><dt>En alerta</dt><dd id="activas">—</dd></div>
     <div><dt>Sin lectura</dt><dd id="errores">—</dd></div>
   </dl>
+  <form class="bloque cambio-ciudad" id="cambio-ciudad" aria-labelledby="titulo-cambio">
+    <h2 id="titulo-cambio">Cambiar ciudad</h2>
+    <div class="campos-ciudad">
+      <label class="campo">Estación
+        <select id="estacion-ciudad" required><option value="">Selecciona una estación</option></select>
+      </label>
+      <label class="campo ciudad-nueva">Ciudad nueva
+        <input id="ciudad-nueva" placeholder="Oymyakon,RU" required>
+      </label>
+      <button class="boton" id="guardar-ciudad" type="submit" disabled>Guardar ciudad</button>
+    </div>
+  </form>
   <section aria-labelledby="titulo-estaciones">
     <h2 id="titulo-estaciones">Lecturas por estación</h2>
     <p class="bloque tenue" id="sin-lecturas">Esperando la primera consulta de OpenWeather…</p>
@@ -64,6 +81,24 @@ const CONDICIONES = {
   Haze: 'Calima', Smoke: 'Humo', Dust: 'Polvo', Sand: 'Arena',
   Ash: 'Ceniza', Squall: 'Chubasco fuerte', Tornado: 'Tornado',
 };
+const selectorEstacion = $('#estacion-ciudad');
+const entradaCiudad = $('#ciudad-nueva');
+const botonGuardar = $('#guardar-ciudad');
+let guardandoCiudad = false;
+
+function actualizarBotonCiudad() {
+  botonGuardar.disabled = guardandoCiudad || !selectorEstacion.value;
+}
+
+function pintarSelectorEstacion(estaciones) {
+  const anterior = selectorEstacion.value;
+  fijarHtml(selectorEstacion, '<option value="">Selecciona una estación</option>' +
+    estaciones.map(e => `<option value="${esc(e.id)}">${esc(e.id)}</option>`).join(''));
+  if (anterior && selectorEstacion.value !== anterior && estaciones.some(e => e.id === anterior)) {
+    selectorEstacion.value = anterior;
+  }
+  actualizarBotonCiudad();
+}
 
 function mostrarConfirmacion(e) {
   if (typeof e.alerta === 'boolean' && e.alerta !== e.confirmada) {
@@ -96,10 +131,36 @@ function pintar(d) {
   $('#normales').textContent = d.actualizada ? d.estaciones.filter(e => e.alerta === false).length : '—';
   $('#activas').textContent = d.actualizada ? d.estaciones.filter(e => e.alerta === true).length : '—';
   $('#errores').textContent = d.actualizada ? d.estaciones.filter(e => e.error).length : '—';
+  pintarSelectorEstacion(d.estaciones);
   fijarHtml($('#estaciones'), d.estaciones.map(fichaMeteorologica).join(''));
 }
 
-sondear('/api/estado', pintar, 'WM_W');
+const refrescar = sondear('/api/estado', pintar, 'WM_W');
+selectorEstacion.addEventListener('change', actualizarBotonCiudad);
+$('#cambio-ciudad').addEventListener('submit', async e => {
+  e.preventDefault();
+  const ciudad = entradaCiudad.value.trim();
+  if (guardandoCiudad || !selectorEstacion.value) return;
+  if (!ciudad) {
+    avisar('Introduce la ciudad.', true);
+    entradaCiudad.focus();
+    return;
+  }
+  guardandoCiudad = true;
+  selectorEstacion.disabled = entradaCiudad.disabled = true;
+  actualizarBotonCiudad();
+  try {
+    const resultado = await enviar('/api/cambiar-ciudad', {estacion: selectorEstacion.value, ciudad});
+    if (resultado.ok) {
+      entradaCiudad.value = '';
+      refrescar();
+    }
+  } finally {
+    guardandoCiudad = false;
+    selectorEstacion.disabled = entradaCiudad.disabled = false;
+    actualizarBotonCiudad();
+  }
+});
 </script>
 </body>
 </html>

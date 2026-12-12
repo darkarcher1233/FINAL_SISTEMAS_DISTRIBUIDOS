@@ -98,6 +98,7 @@
 <script>
 function textoEstado(d) {
   if (!d.ws_id) return ['Sin Id', `Conectando con el monitor ${d.monitor}`];
+  if (d.clave_revocada) return ['Clave revocada', 'Reautentica la estación desde su Monitor'];
   if (!d.con_monitor) return ['Averiada', `Sin monitor: el riego se corta y no se admiten riegos (ni manuales). Reintentando con ${d.monitor}`];
   switch (d.estado) {
     case 'FUGA': return ['Fuga', 'El sensor detecta una avería: el engine responde KO y el monitor avisa a CENTRAL'];
@@ -121,8 +122,8 @@ function pintar(d) {
     : d.bloqueada ? '<span class="punto medio"></span>Out of Service' : '<span class="punto ok"></span>activa');
 
   const [titulo, texto] = textoEstado(d);
-  const fueraPorClima = d.estado === 'FUERA_SERVICIO' && d.alerta_clima;
-  const clase = 'estado estado-' + (d.ws_id && d.con_monitor && !fueraPorClima ? CLASE[d.estado] : 'desconectada');
+  const fueraDeServicio = d.estado === 'FUERA_SERVICIO' && (d.alerta_clima || d.clave_revocada);
+  const clase = 'estado estado-' + (d.ws_id && d.con_monitor && !fueraDeServicio ? CLASE[d.estado] : 'desconectada');
   const bloque = $('#estado');
   if (bloque.className !== clase) bloque.className = clase;
   fijarHtml(bloque, `<h2>${titulo}</h2><p>${esc(texto)}</p>`);
@@ -140,7 +141,7 @@ function pintar(d) {
   $('#b-fuga').textContent = d.averia ? 'Resolver avería' : 'Simular fuga';
   $('#b-fuga').className = d.averia ? 'boton' : 'boton peligro';
   $('#b-fuga').disabled = !d.ws_id;
-  $('#b-regar').disabled = !d.ws_id || !d.kafka || !d.central || !d.con_monitor || d.alerta_clima;
+  $('#b-regar').disabled = !d.ws_id || !d.kafka || !d.central || !d.con_monitor || d.alerta_clima || d.clave_revocada;
   pintarEventos($('#eventos'), d.eventos);
 }
 

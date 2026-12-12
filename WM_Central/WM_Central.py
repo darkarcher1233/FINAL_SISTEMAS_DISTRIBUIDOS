@@ -68,12 +68,14 @@ from WM_Central.db import (
     guardar_clave,
     guardar_estacion,
     guardar_operario,
+    invalidar_clave,
     volumen_por_ws,
     guardar_riego,
     operario_existe,
     set_estado,
 )
 from WM_Central.panel import foto_estado, iniciar_panel
+from common.audit import audit
 from common.kafka_utils import (
     TOPIC_ORDENES,
     TOPIC_PETICIONES,
@@ -112,7 +114,7 @@ presencia_fo = {}
 TIMEOUT_FO = 12
 
 # Hay un hilo por Monitor. El lock protege estaciones, conexiones y presencia_fo.
-lock = threading.Lock()
+lock = threading.RLock()
 # Mantiene el orden de PARADA, RESTAURAR_CLIMA y REGAR en la cola de órdenes.
 ordenes_riego_lock = threading.Lock()
 
@@ -148,7 +150,13 @@ def _nueva_ws(ubicacion, estado):
 
 
 def _estado_reposo(control):
-    return FUERA_SERVICIO if control.get("alerta_clima") or control.get("bloqueo_manual") else DISPONIBLE
+    bloqueos = ("alerta_clima", "bloqueo_manual", "clave_revocada")
+    return FUERA_SERVICIO if any(control.get(campo) for campo in bloqueos) else DISPONIBLE
+
+
+def _auditar_estado(ws_id, anterior, nuevo, quien="Central", ip=None):
+    if anterior != nuevo:
+        audit("CAMBIO_ESTADO", quien, ip, {"ws_id": ws_id, "anterior": anterior, "estado": nuevo})
 
 
 def _limpiar_riego(ws):
@@ -207,26 +215,64 @@ def alta_ws(ws_id, ubicacion):
     return None
 
 
-def autenticar_ws(conn, ws_id, ubicacion, password):
+def autenticar_ws(conn, ws_id, ubicacion, password, *, reautenticar=False):
     """REG de un Monitor: comprueba sus credenciales en la BD (las guardó Registry).
     Devuelve (motivo, clave): (None, clave) si se acepta o (motivo, None) si se deniega."""
-    ws = get_ws(ws_id)
-    if ws is None:
-        return "NO_REGISTRADA", None
-
-    # Una WS creada sin Registry no tiene password: no puede entrar
-    if ws["password_hash"] is None or not comprobar_password(password, ws["password_hash"]):
-        return "CREDENCIALES", None
-
     with lock:
+        ws = get_ws(ws_id)
+        if ws is None:
+            return "NO_REGISTRADA", None
+        if ws["password_hash"] is None or not comprobar_password(password, ws["password_hash"]):
+            return "CREDENCIALES", None
+        if ws["clave_revocada"] and not reautenticar:
+            return "CLAVE_REVOCADA", None
+        if reautenticar and not ws["clave_revocada"]:
+            return "CLAVE_NO_REVOCADA", None
         actual = conexiones.get(ws_id)
-        if actual is not None and actual is not conn:
+        if actual is conn and actual is not None:
+            return "SESION_YA_ACTIVA", None
+        if actual is not None:
             return "WS ya conectada desde otro Monitor", None
-
-    clave = Fernet.generate_key().decode()
-    guardar_clave(ws_id, clave)
-    registrar_ws(conn, ws_id, ubicacion)
+        clave = Fernet.generate_key().decode()
+        guardar_clave(ws_id, clave)
+        registrar_ws(conn, ws_id, ubicacion)
     return None, clave
+
+
+def revocar_clave(ws_id, ip=None):
+    """Cierra la sesión activa y exige una reautenticación explícita desde el Monitor."""
+    with ordenes_riego_lock, lock:
+        existente = get_ws(ws_id)
+        if existente is None:
+            return {"ok": False, "error": "Estación no encontrada", "codigo": 404}
+        if existente["clave_revocada"]:
+            return {"ok": True, "ws_id": ws_id}
+        if not invalidar_clave(ws_id):
+            return {"ok": False, "error": "La estación no tiene una clave activa", "codigo": 409}
+        ws = estaciones.setdefault(ws_id, _nueva_ws(existente["ubicacion"], existente["estado"]))
+        anterior = ws["estado"]
+        ws["estado"] = FUERA_SERVICIO
+        _limpiar_riego(ws)
+        conn = conexiones.pop(ws_id, None)
+        if conn is not None:
+            try:
+                enviar(conn, "CLAVE_REVOCADA")
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        audit("CLAVE_REVOCADA", "Central", ip, {"ws_id": ws_id})
+        _auditar_estado(ws_id, anterior, FUERA_SERVICIO, ip=ip)
+        log(f"CLAVE REVOCADA: {ws_id} -> {FUERA_SERVICIO}", "AVISO")
+    if anterior == REGANDO:
+        _avisar_fo(ws.get("operario"), ws_id, "Se ha revocado la clave de la estación")
+    return {"ok": True, "ws_id": ws_id}
+
+
+def accion_revocar_clave(cuerpo):
+    ws_id = cuerpo.get("ws_id")
+    if not isinstance(ws_id, str) or not ws_id.strip():
+        raise ValueError("Indica la estación")
+    return revocar_clave(ws_id.strip(), cuerpo.get("ip"))
 
 
 def registrar_ws(conn, ws_id, ubicacion):
@@ -235,6 +281,7 @@ def registrar_ws(conn, ws_id, ubicacion):
         ya_existia = ws_id in estaciones
         anterior = conexiones.get(ws_id)
         ws = estaciones.setdefault(ws_id, _nueva_ws(ubicacion, DISPONIBLE))
+        anterior_estado = ws["estado"] if ya_existia else DESCONECTADA
         ws["ubicacion"] = ubicacion
         guardar_estacion(ws_id, ubicacion)
         ws["estado"] = _estado_reposo(get_controles_riego(ws_id).get(ws_id, {}))
@@ -243,6 +290,7 @@ def registrar_ws(conn, ws_id, ubicacion):
         _limpiar_riego(ws)
         conexiones[ws_id] = conn
         set_estado(ws_id, ws["estado"])
+        _auditar_estado(ws_id, anterior_estado, ws["estado"], ws_id)
 
         if ya_existia:
             log(f"REG: {ws_id} autenticada (ubicación: {ubicacion})")
@@ -257,11 +305,13 @@ def cargar_estaciones():
     """Restaura las estaciones persistidas y las marca desconectadas al iniciar."""
     with lock:
         for ws_id, ubicacion, _estado_anterior in get_estaciones():
-            estaciones[ws_id] = _nueva_ws(ubicacion, DESCONECTADA)
-            set_estado(ws_id, DESCONECTADA)
+            control = get_controles_riego(ws_id).get(ws_id, {})
+            estado = FUERA_SERVICIO if control.get("clave_revocada") else DESCONECTADA
+            estaciones[ws_id] = _nueva_ws(ubicacion, estado)
+            set_estado(ws_id, estado)
 
 
-def cambiar_estado(conn_o_ws_id, ws_id=None, nuevo_estado=None):
+def cambiar_estado(conn_o_ws_id, ws_id=None, nuevo_estado=None, *, ip=None):
     """Actualiza el estado de una WS.
 
     Soporta la API antigua: cambiar_estado(conn, ws_id, nuevo_estado)
@@ -278,6 +328,9 @@ def cambiar_estado(conn_o_ws_id, ws_id=None, nuevo_estado=None):
             return False
         if conn is not None and conexiones.get(ws_id) is not conn:
             return False
+        control = get_controles_riego(ws_id).get(ws_id, {})
+        if control.get("clave_revocada"):
+            return False
 
         ws = estaciones[ws_id]
         estado_anterior = ws["estado"]
@@ -290,12 +343,13 @@ def cambiar_estado(conn_o_ws_id, ws_id=None, nuevo_estado=None):
                 ws["motivo_fuga"] = None
                 ws["operario"] = None   # un FIN pendiente trae su propio operario
                 _limpiar_riego(ws)
-                nuevo_estado = _estado_reposo(get_controles_riego(ws_id).get(ws_id, {}))
+                nuevo_estado = _estado_reposo(control)
             elif nuevo_estado == FUGA:
                 ws["motivo_fuga"] = "Avería avisada por el monitor"
                 ws["caudal"] = 0.0
             ws["estado"] = nuevo_estado
             set_estado(ws_id, nuevo_estado)
+            _auditar_estado(ws_id, estado_anterior, nuevo_estado, ws_id, ip)
             log(f"ESTADO: {ws_id} {estado_anterior} -> {nuevo_estado}")
             imprimir_tabla()
             afectado = ws.get("operario") if estado_anterior == REGANDO and nuevo_estado == FUGA else None
@@ -304,7 +358,7 @@ def cambiar_estado(conn_o_ws_id, ws_id=None, nuevo_estado=None):
     return True
 
 
-def desconectar_ws(conn, ws_id):
+def desconectar_ws(conn, ws_id, *, ip=None):
     """Se ha cerrado el socket de un Monitor: su WS pasa a DESCONECTADA."""
     with lock:
         # Nada que hacer si esta conexión no llegó a registrar ninguna WS (ws_id = None) o si
@@ -316,6 +370,7 @@ def desconectar_ws(conn, ws_id):
         estaciones[ws_id]["estado"] = DESCONECTADA
         _limpiar_riego(estaciones[ws_id])
         set_estado(ws_id, DESCONECTADA)
+        _auditar_estado(ws_id, estado_anterior, DESCONECTADA, ws_id, ip)
         log(f"ESTADO: {ws_id} {estado_anterior} -> {DESCONECTADA}")
         imprimir_tabla()
         afectado = estaciones[ws_id].get("operario") if estado_anterior == REGANDO else None
@@ -386,6 +441,7 @@ def procesar_telemetria(mensaje, prod=None):
                 if motivo == "FUGA":
                     ws["motivo_fuga"] = "Fuga detectada durante el riego"
                 set_estado(ws_id, ws["estado"])
+                _auditar_estado(ws_id, REGANDO, ws["estado"], ws_id)
             log(f"FIN: {ws_id} motivo={motivo} volumen={volumen:.2f} L -> {ws['estado']}")
             imprimir_tabla()
 
@@ -500,6 +556,7 @@ def sincronizar_clima(prod):
                         set_estado(ws_id, nuevo)
                         ws["estado"] = nuevo
                         log(f"CLIMA: {ws_id} {anterior} -> {nuevo}")
+                        _auditar_estado(ws_id, anterior, nuevo, "WM_W")
                 clave = control["clave_sim"]
                 if prod is not None and ws_id in conexiones and clave:
                     # Se reenvía el estado para que lo reciba un Engine que acaba de conectarse.
@@ -523,6 +580,7 @@ def bloquear_estacion(ws_id, prod=None, broker: str | None = None):
         estaciones[ws_id]["estado"] = nuevo
         estaciones[ws_id]["caudal"] = 0.0
         set_estado(ws_id, nuevo, bloqueo_manual=True)
+        _auditar_estado(ws_id, anterior, nuevo)
         log(f"ORDEN CENTRAL: {ws_id} {anterior} -> {nuevo}")
         imprimir_tabla()
 
@@ -543,11 +601,12 @@ def activar_estacion(ws_id, prod=None, broker: str | None = None):
             return False
         ws = estaciones[ws_id]
         anterior = ws["estado"]
-        if anterior == FUERA_SERVICIO and not control.get("alerta_clima"):
+        if anterior == FUERA_SERVICIO and not control.get("alerta_clima") and not control.get("clave_revocada"):
             ws["estado"] = DISPONIBLE
             ws["volumen"] = 0.0
             _limpiar_riego(ws)
         set_estado(ws_id, ws["estado"], bloqueo_manual=False)
+        _auditar_estado(ws_id, anterior, ws["estado"])
         log(f"ORDEN CENTRAL: {ws_id} {anterior} -> {ws['estado']}")
         imprimir_tabla()
 
@@ -568,6 +627,7 @@ def procesar_peticion(datos, prod=None, broker: str | None = None, desde_central
 
     fo_id = str(datos.get("fo_id", "")).strip()
     ws_id = str(datos.get("ws_id", "")).strip()
+    ip = datos.get("ip") if isinstance(datos.get("ip"), str) else None
     try:
         duracion = int(datos.get("duracion", 0))
     except (TypeError, ValueError):
@@ -589,8 +649,10 @@ def procesar_peticion(datos, prod=None, broker: str | None = None, desde_central
                     {"tipo": "REGAR", "ws_id": ws_id, "duracion": duracion, "operario": fo_id},
                     {"tipo": "AUTORIZADO", "fo_id": fo_id, "ws_id": ws_id, "duracion": duracion},
                 )
+                audit("RIEGO_AUTORIZADO", fo_id, ip, {"ws_id": ws_id, "duracion": duracion})
                 return True
 
+    audit("RIEGO_DENEGADO", fo_id or "Desconocido", ip, {"ws_id": ws_id, "motivo": motivo})
     log(f"PETICION DENEGADA: {fo_id or '?'} -> {ws_id or '?'}: {motivo}")
     _emitir_con(prod, broker, {"tipo": "DENEGADO", "fo_id": fo_id, "ws_id": ws_id, "motivo": motivo})
     return False
@@ -601,6 +663,8 @@ def _reservar_riego(ws_id, fo_id, duracion):
     if ws is None:
         return "La WS no existe", None
     control = get_controles_riego(ws_id).get(ws_id, {})
+    if control.get("clave_revocada"):
+        return "WS fuera de servicio por clave revocada", None
     if control.get("alerta_clima"):
         return "WS fuera de servicio por alerta climática", None
     if ws["estado"] != DISPONIBLE:
@@ -608,6 +672,7 @@ def _reservar_riego(ws_id, fo_id, duracion):
 
     ws.update(estado=REGANDO, operario=fo_id, inicio_riego=time.time(), duracion=duracion, volumen=0.0)
     set_estado(ws_id, REGANDO)
+    _auditar_estado(ws_id, DISPONIBLE, REGANDO, fo_id)
     log(f"PETICION AUTORIZADA: {fo_id} -> {ws_id} durante {duracion}s")
     imprimir_tabla()
     return None, control.get("clave_sim")
@@ -693,6 +758,7 @@ def abrir_sobre(datos, topic):
     clave = ws["clave_sim"] if ws is not None else None
     mensaje = descifrar(clave, datos)
     if mensaje is None:
+        audit("MSG_DESCIFRADO_KO", ws_id if isinstance(ws_id, str) else "Desconocido", params={"canal": topic})
         log(f"AVISO: mensaje de '{topic}' descartado: no se puede descifrar (WS {ws_id!r})", "AVISO")
     return mensaje
 
@@ -700,6 +766,9 @@ def abrir_sobre(datos, topic):
 def _telemetria_cifrada(datos, prod):
     """En 'telemetria' solo escriben las WS: todo tiene que llegar cifrado."""
     if "data" not in datos:
+        ws_id = datos.get("ws_id")
+        audit("MSG_DESCIFRADO_KO", ws_id if isinstance(ws_id, str) else "Desconocido",
+              params={"canal": TOPIC_TELEMETRIA})
         log(f"AVISO: mensaje de 'telemetria' sin cifrar descartado (WS {datos.get('ws_id')!r})", "AVISO")
         return
     mensaje = abrir_sobre(datos, TOPIC_TELEMETRIA)
@@ -737,6 +806,8 @@ def procesar_peticion_kafka(datos, timestamp_ms, prod=None, broker=None):
     if isinstance(datos, dict) and datos.get("tipo") == "PETICION" and peticion_caducada(timestamp_ms):
         fo_id, ws_id = str(datos.get("fo_id", "")), str(datos.get("ws_id", ""))
         motivo = "Petición caducada: WM_Central no estaba disponible cuando se envió"
+        ip = datos.get("ip") if isinstance(datos.get("ip"), str) else None
+        audit("RIEGO_DENEGADO", fo_id, ip, {"ws_id": ws_id, "motivo": motivo})
         log(f"PETICION DENEGADA: {fo_id or '?'} -> {ws_id or '?'}: {motivo}")
         _emitir_con(prod, broker, {"tipo": "DENEGADO", "fo_id": fo_id, "ws_id": ws_id, "motivo": motivo})
         return False
@@ -760,7 +831,7 @@ def consumir_peticiones(broker):
 
 def menu(broker):
     """Menú interactivo del operador de Central para gestión manual de las estaciones."""
-    ayuda = "1 iniciar  2 bloquear  3 activar  4 estado  5 alta WS  0 salir del menú  (también desde el panel web)"
+    ayuda = "1 iniciar  2 bloquear  3 activar  4 estado  5 alta WS  6 revocar clave  0 salir"
     print(ayuda)
     while True:
         try:
@@ -798,6 +869,9 @@ def menu(broker):
                 error = alta_ws(ws_id, ubicacion)
                 print(error or f"{ws_id} dada de alta: ya puede conectarse su Monitor")
 
+            elif opcion in ("6", "revocar"):
+                resultado = accion_revocar_clave({"ws_id": input("ws_id: ")})
+                print("Clave revocada" if resultado["ok"] else resultado["error"])
             elif opcion in ("0", "q", "salir"):
                 print("[Central] saliendo del menú")
                 break
@@ -854,7 +928,7 @@ def estado_panel():
     for ws in foto["estaciones"]:
         ws["lectura_clima"] = lecturas.get(ws["id"])
         datos = registro.get(ws["id"], {})
-        for campo in ("registrada", "autenticada", "token_activo", "alerta_clima", "bloqueo_manual"):
+        for campo in ("registrada", "autenticada", "token_activo", "alerta_clima", "bloqueo_manual", "clave_revocada"):
             ws[campo] = datos.get(campo, False)
     foto["clima"] = get_alertas_clima(limite_historial=30)
     foto["auditoria"] = [
@@ -931,24 +1005,29 @@ def atender_monitor(conn, addr):
                 break
             partes = msg.split("#")
 
-            if partes[0] == "REG":
+            if partes[0] in ("REG", "REAUTENTICAR"):
                 # REG#<id_ws>#<ubicacion>#<password>  ->  se responde OK#<clave> o ERROR#<motivo>
                 if len(partes) != 4 or "" in partes:
                     # El mensaje no se escribe en el log: lleva el password
                     log(f"REG rechazado desde {origen}: formato incorrecto", "AVISO")
+                    audit("AUTH_KO", "Monitor", addr[0], {"motivo": "FORMATO"})
                     enviar(conn, "ERROR#Formato incorrecto, se esperaba REG#<id_ws>#<ubicacion>#<password>")
                 elif ws_id is not None and partes[1] != ws_id:
                     log(f"REG rechazado desde {origen}: esta conexión ya es la de {ws_id}", "AVISO")
+                    audit("AUTH_KO", ws_id, addr[0], {"motivo": "ID_NO_COINCIDE"})
                     enviar(conn, f"ERROR#Esta conexion ya esta registrada como {ws_id}")
                 else:
-                    motivo, clave = autenticar_ws(conn, partes[1], partes[2], partes[3])
+                    reautenticacion = partes[0] == "REAUTENTICAR"
+                    motivo, clave = autenticar_ws(conn, partes[1], partes[2], partes[3], reautenticar=reautenticacion)
                     if motivo is None:
                         ws_id = partes[1]
                         _denegaciones.pop(ws_id, None)
+                        audit("AUTH_OK", ws_id, addr[0], {"reautenticacion": reautenticacion})
                         log(f"CONEXION del Monitor de {ws_id} desde {origen}", panel=False)
                         enviar(conn, f"OK#{clave}")
                     else:
                         if _denegaciones.get(partes[1]) != motivo:
+                            audit("AUTH_KO", partes[1], addr[0], {"motivo": motivo})
                             _denegaciones[partes[1]] = motivo
                             log(f"REG DENEGADO: {partes[1]} desde {origen}: {motivo} "
                                 "(el Monitor reintentará; no se repite el aviso)", "AVISO")
@@ -960,11 +1039,14 @@ def atender_monitor(conn, addr):
             elif partes[0] in ("FUGA", "RESUELTA") and len(partes) == 2:
                 # FUGA#<id_ws> -> FUGA  ·  RESUELTA#<id_ws> -> DISPONIBLE  (no se responde nada)
                 nuevo_estado = FUGA if partes[0] == "FUGA" else DISPONIBLE
-                if not cambiar_estado(conn, partes[1], nuevo_estado):
+                if cambiar_estado(conn, partes[1], nuevo_estado, ip=addr[0]):
+                    audit(partes[0], partes[1], addr[0])
+                else:
                     log(f"AVISO: '{msg}' desde {origen} ignorado: esa WS no se ha registrado por esta conexión")
 
             else:
-                log(f"AVISO: mensaje no válido desde {origen}: '{msg}'")
+                log(f"AVISO: mensaje no válido desde {origen}")
+                audit("ERROR", ws_id or "Monitor", addr[0], {"motivo": "Mensaje no válido"})
 
     except TimeoutError:
         if ws_id is not None:
@@ -977,7 +1059,7 @@ def atender_monitor(conn, addr):
         conn.close()
         if ws_id is not None:
             log(f"CONEXION CERRADA del Monitor de {ws_id} ({origen})", panel=False)
-        desconectar_ws(conn, ws_id)
+        desconectar_ws(conn, ws_id, ip=addr[0])
 
 
 def main():
@@ -1018,7 +1100,8 @@ def main():
 
     # panel web: http://localhost:8080 (PANEL_PORT)
     iniciar_panel(estado_panel, {"orden": accion_orden, "operarios": accion_operario,
-                                 "estaciones": accion_alta_ws})
+                                 "estaciones": accion_alta_ws},
+                  acciones_privadas={"revocar-clave": accion_revocar_clave})
 
     try:
         while True:
