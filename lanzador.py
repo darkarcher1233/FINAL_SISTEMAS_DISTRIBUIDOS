@@ -6,10 +6,10 @@ USO (desde la raíz del repo):
     abrir http://localhost:8000       (otro puerto: variable de entorno LANZADOR_PORT)
 
 Qué hace
-  - Cada módulo es un proceso hijo con su comando de siempre (python -m WM_Central.WM_Central ...),
+  - Cada módulo es un proceso hijo con su comando de siempre (Python o Node.js),
     sin teclado: se maneja desde su pantalla web, que el lanzador enseña dentro de la suya.
   - CENTRAL local (sockets 5050, panel 8080) o remota (solo se usan sus direcciones).
-  - API_Central local (5000) y WM_W (8400) se arrancan desde el mismo lanzador.
+  - API_Central local (5000), WM_W (8400) y el Front (3000) se arrancan desde el mismo lanzador.
   - Estaciones: Monitor + Engine de cada una.  Operarios: un WM_FO por operario.
   - Guarda la lista de estaciones / operarios y los ajustes en lanzador.json (no se sube).
   - Simular una fuga en una estación (lo mismo que el botón de su Engine o la tecla f).
@@ -23,6 +23,7 @@ Puertos en este PC (estación n = 0, 1, 2...; operario n = 0, 1, 2...)
     Operario n        web 8300+n
     API_Central       HTTP 5000
     WM_W              web 8400
+    Front             web 3000
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ CONFIG = Path(os.environ.get("WM_CONFIG_DIR", ROOT)).resolve()
 RUTA_AJUSTES = CONFIG / "lanzador.json"
 PUERTO_SOCKETS, PUERTO_PANEL = 5050, 8080
 PUERTO_API, PUERTO_WM_W = 5000, 8400
+PUERTO_FRONT = 3000
 BASE_ENGINE, BASE_WEB_MONITOR, BASE_WEB_ENGINE, BASE_WEB_FO = 6000, 8100, 8200, 8300
 
 lock = threading.RLock()
@@ -85,12 +87,15 @@ ajustes = cargar_ajustes()
 
 # ---------------------- Procesos hijos -----------------------------------------
 class Proceso:
-    def __init__(self, clave, nombre, web, comando_fn, env_extra=None):
+    def __init__(self, clave, nombre, web, comando_fn, env_extra=None, *, prefijo=None, directorio=ROOT):
         self.clave, self.nombre, self.web = clave, nombre, web
         self.comando_fn = comando_fn          # se calcula al arrancar: así valen los ajustes nuevos
         self.env_extra = env_extra or {}
+        self.prefijo = prefijo if prefijo is not None else (sys.executable, "-u")
+        self.directorio = directorio
         self.popen = None
         self.inicio = 0.0
+        self.error_arranque = False
         self.parado_a_mano = False
         self.lineas = deque(maxlen=500)
 
@@ -100,7 +105,9 @@ class Proceso:
     def estado(self):
         if self.vivo():
             return "en_marcha"
-        if self.popen is not None and self.popen.returncode not in (0, None) and not self.parado_a_mano:
+        if self.error_arranque or (
+            self.popen is not None and self.popen.returncode not in (0, None) and not self.parado_a_mano
+        ):
             return "error"
         return "parado"
 
@@ -111,17 +118,25 @@ class Proceso:
     def arrancar(self):
         if self.vivo():
             return
-        comando = [sys.executable, "-u", *self.comando_fn()]
+        comando = [*self.prefijo, *self.comando_fn()]
+        env_extra = self.env_extra() if callable(self.env_extra) else self.env_extra
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
-               "WM_CONFIG_DIR": str(CONFIG), **self.env_extra}
+               "WM_CONFIG_DIR": str(CONFIG), **env_extra}
         self.lineas.clear()
-        self.lineas.append("$ python " + " ".join(f'"{c}"' if " " in c else c for c in comando[2:]))
+        self.lineas.append("$ " + subprocess.list2cmdline([os.path.basename(comando[0]), *comando[1:]]))
         self.parado_a_mano = False
+        self.error_arranque = False
         self.inicio = time.time()
-        self.popen = subprocess.Popen(
-            comando, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1,
-        )
+        try:
+            self.popen = subprocess.Popen(
+                comando, cwd=self.directorio, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1,
+            )
+        except OSError as exc:
+            self.popen = None
+            self.error_arranque = True
+            self.lineas.append(f"No se pudo arrancar {self.nombre}: {exc}")
+            return
         threading.Thread(target=self._leer, args=(self.popen,), daemon=True).start()
 
     def _leer(self, popen):
@@ -182,6 +197,10 @@ def crear_procesos():
             "wm_w", "WM_W", PUERTO_WM_W,
             lambda: ["-m", "WM_W.WM_W", "--api-central", direccion_api()],
             {"WEB_PORT": str(PUERTO_WM_W)})
+        procesos["front"] = Proceso(
+            "front", "Front de Central", PUERTO_FRONT, lambda: ["server.js"],
+            lambda: {"PORT": str(PUERTO_FRONT), "API_URL": direccion_api()},
+            prefijo=("node",), directorio=Path(ROOT) / "Front")
     for e in ajustes["estaciones"]:
         ws_id, n = e["id"], e["n"]
         if f"ws:{ws_id}:monitor" not in procesos:
@@ -215,7 +234,7 @@ def procesos_de(grupo):
 def todos_los_grupos():
     grupos = ["central", "api_central"] if ajustes["modo"] == "local" else []
     if url_api_valida(direccion_api()):
-        grupos.append("wm_w")
+        grupos.extend(("wm_w", "front"))
     grupos += [f"ws:{e['id']}" for e in ajustes["estaciones"]]
     grupos += [f"fo:{o['id']}" for o in ajustes["operarios"]]
     return grupos
@@ -224,7 +243,7 @@ def todos_los_grupos():
 def hacer(grupo, accion):
     if accion != "parar" and grupo in ("central", "api_central") and ajustes["modo"] == "remota":
         raise ValueError("CENTRAL está en modo remoto")
-    if grupo == "wm_w" and accion in ("arrancar", "reiniciar"):
+    if grupo in ("wm_w", "front") and accion in ("arrancar", "reiniciar"):
         if not url_api_valida(direccion_api()):
             raise ValueError("Configura la URL de API_Central remota en Ajustes de conexión")
         if ajustes["modo"] == "local":
@@ -346,6 +365,7 @@ def api_estado():
                         "proceso": procesos["central"].info()},
             "api_central": procesos["api_central"].info(),
             "wm_w": procesos["wm_w"].info(),
+            "front": procesos["front"].info(),
             "estaciones": [{"id": e["id"], "ubicacion": e["ubicacion"],
                             "averia": averias.get(e["id"], False),
                             "monitor": procesos[f"ws:{e['id']}:monitor"].info(),
@@ -375,7 +395,7 @@ def api_todo(cuerpo):
         grupos = todos_los_grupos()
         for grupo in grupos:
             hacer(grupo, "arrancar")
-    mensaje = "Arrancando todo" if "wm_w" in grupos else "Configura API_Central remota para arrancar también WM_W"
+    mensaje = "Arrancando todo" if "wm_w" in grupos else "Configura API_Central remota para arrancar también WM_W y el Front"
     return {"ok": True, "mensaje": mensaje}
 
 

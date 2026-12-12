@@ -120,9 +120,10 @@ Envía `alerta: false` con la nueva lectura para cancelar la alerta.
 ## Front web y PC 1 (Release 2)
 
 El Front escucha en `http://localhost:3000` y consulta API_Central cada 2 segundos.
-Para arrancarlo fuera de Docker, ejecuta `npm ci` y `npm start` en `Front/`. Usa
-`API_URL` para indicarle otro servidor. En el Compose de la nube se conecta a
-`http://api_central:5000` y comparte con Central los datos a través de API_Central.
+Para usarlo con el lanzador, instala una vez las dependencias con `npm ci --prefix Front`.
+También puedes ejecutarlo por separado con `npm start` en `Front/` y elegir el servidor
+mediante `API_URL`. En el Compose de la nube se conecta a `http://api_central:5000`
+y comparte con Central los datos a través de API_Central.
 
 En el PC 1, configura el broker (`KAFKA_BROKER`), la URL de API_Central en la nube
 (`API_URL`) y la clave de OpenWeather (`OWM_API_KEY`) en tu `.env`. Arranca el grupo y
@@ -223,9 +224,10 @@ python -m WM_FO.WM_FO localhost:9092 FO1
 ```
 
 O todo desde el navegador: `python lanzador.py` → `http://localhost:8000`.
-En modo local, **Arrancar todo** también inicia API_Central (5000) y la **Oficina
-meteorológica** (8400). Para WM_W basta con tener `OWM_API_KEY` en el `.env`.
-En modo remoto, indica la URL de API_Central en los ajustes de conexión.
+En modo local, **Arrancar todo** también inicia **Front de Central** (3000),
+API_Central (5000) y la **Oficina meteorológica** (8400). Para WM_W basta con
+tener `OWM_API_KEY` en el `.env`.
+En modo remoto, indica la URL de API_Central en los ajustes para WM_W y el Front.
 Si ejecutas el código desde otra copia del repositorio, puedes indicar tu carpeta habitual
 en `WM_CONFIG_DIR` para reutilizar su `.env`, sus credenciales, su SQLite y sus ciudades.
 

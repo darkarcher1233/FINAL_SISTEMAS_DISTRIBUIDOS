@@ -102,7 +102,7 @@ details.formulario .campo input { width: 100%; }
       </fieldset>
       <label class="campo">Sockets de CENTRAL remota<input id="aj-sockets" placeholder="IP_de_Central:5050"></label>
       <label class="campo">Panel de CENTRAL remota<input id="aj-panel" placeholder="http://IP_de_Central:8080"></label>
-      <label class="campo">API_Central remota para WM_W<input id="aj-api" type="url" placeholder="http://IP_de_Central:5000"></label>
+      <label class="campo">API_Central remota para WM_W y el Front<input id="aj-api" type="url" placeholder="http://IP_de_Central:5000"></label>
       <button class="boton">Guardar ajustes</button>
       <p class="tenue" style="margin:0;font-size:.85rem">Se aplican a los procesos que arranques o reinicies después.</p>
     </form>
@@ -122,7 +122,7 @@ details.formulario .campo input { width: 100%; }
 let datos = null, verRegistro = false, ajustesCargados = false;
 const ESTADO_PROCESO = {en_marcha: ['ok', 'en marcha'], parado: ['', 'parado'], error: ['mal', 'terminó con error']};
 const CONSOLA = {engine: 'del engine', monitor: 'del monitor', operario: 'del operario', central: 'de CENTRAL',
-  wm_w: 'de WM_W', api_central: 'de API_Central'};
+  wm_w: 'de WM_W', api_central: 'de API_Central', front: 'del Front'};
 
 function vistaActual() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'central';
@@ -142,6 +142,10 @@ function urlDe(p, ruta = '/') { return `http://${location.hostname}:${p.web}${ru
 
 /* Qué se ve en cada vista: grupo de procesos, título y paneles. */
 function modelo(d, v) {
+  if (v.tipo === 'front') {
+    return d.front && {grupo: 'front', titulo: 'Front de Central', subtitulo: 'Estaciones, riegos, alertas y auditoría',
+      procesos: [d.front], paneles: [{titulo: 'Panel de Central (Release 2)', detalle: 'front', proceso: d.front}]};
+  }
   if (v.tipo === 'wm_w') {
     return d.wm_w && {grupo: 'wm_w', titulo: 'Oficina meteorológica', subtitulo: 'WM_W · Lecturas y cambios de ciudad',
       procesos: [d.wm_w], paneles: [{titulo: 'Panel meteorológico', detalle: 'wm_w', proceso: d.wm_w}]};
@@ -190,6 +194,7 @@ function pintarBarra(d, v) {
   const c = d.central;
   fijarHtml($('#nav'), `<h2>CENTRAL</h2>` +
     (c.modo === 'remota' ? item('central', 'CENTRAL remota', c.sockets, null) : item('central', 'CENTRAL', 'Panel y servidor de sockets', [c.proceso])) +
+    (d.front ? item('front', 'Front de Central', 'Panel de Release 2', [d.front]) : '') +
     (c.modo === 'local' && d.api_central ? item('api_central', 'API_Central', 'Servicio web', [d.api_central]) : '') +
     (d.wm_w ? item('wm_w', 'Oficina meteorológica', 'WM_W · Clima y ciudades', [d.wm_w]) : '') +
     `<h2>Estaciones</h2>` + (d.estaciones.map(e => item(`ws/${e.id}`, e.id, e.ubicacion, [e.monitor, e.engine])).join('') || '<p class="tenue">Ninguna todavía.</p>') +
