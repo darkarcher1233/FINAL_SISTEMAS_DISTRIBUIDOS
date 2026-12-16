@@ -36,7 +36,7 @@ if ($N -le 0) {
     if ($Id -match '(\d+)$') { $N = [int]$Matches[1] } else { throw "El Id no acaba en número: pasa -N <número> para elegir los puertos" }
 }
 
-# KAFKA_BROKER y CENTRAL del .env (los mismos que usan los docker-compose)
+# KAFKA_BROKER y CENTRAL del .env (los mismos que usan los docker-compose); REGISTRY es opcional
 if (-not (Test-Path .env)) { throw "No hay .env: cópialo de .env.example y pon la IP de Central/Kafka" }
 $cfg = @{}
 Get-Content .env | Where-Object { $_ -match '^\s*([A-Z_]+)\s*=\s*(.*)$' } | ForEach-Object { $cfg[$Matches[1]] = $Matches[2].Trim() }
@@ -48,7 +48,7 @@ $webM = 8099 + $N
 $webE = 8199 + $N
 $comandos = @(
     "docker network create wm-lab",
-    "docker run -d --name ${nombre}_m --network wm-lab -p ${webM}:8100 --restart on-failure sd-app python -m WM_WS.WM_WS_M 6000 $($cfg.CENTRAL) $Id `"$Ubicacion`"",
+    "docker run -d --name ${nombre}_m --network wm-lab -p ${webM}:8100 -e REGISTRY=$($cfg.REGISTRY) --restart on-failure sd-app python -m WM_WS.WM_WS_M 6000 $($cfg.CENTRAL) $Id `"$Ubicacion`"",
     "docker run -d -it --name ${nombre}_e --network wm-lab -p ${webE}:8200 -v ${nombre}_datos:/app/datos --restart on-failure sd-app python -m WM_WS.WM_WS_E $($cfg.KAFKA_BROKER) ${nombre}_m:6000"
 )
 if ($SoloMostrar) { $comandos; exit 0 }
@@ -59,7 +59,7 @@ if ($LASTEXITCODE -ne 0) { docker build -t sd-app . ; if ($LASTEXITCODE -ne 0) {
 docker network inspect wm-lab *> $null
 if ($LASTEXITCODE -ne 0) { docker network create wm-lab | Out-Null }
 
-docker run -d --name "${nombre}_m" --network wm-lab -p "${webM}:8100" --restart on-failure `
+docker run -d --name "${nombre}_m" --network wm-lab -p "${webM}:8100" -e "REGISTRY=$($cfg.REGISTRY)" --restart on-failure `
     sd-app python -m WM_WS.WM_WS_M 6000 $cfg.CENTRAL $Id $Ubicacion
 if ($LASTEXITCODE -ne 0) { throw "No se pudo arrancar el Monitor (¿ya existe ${nombre}_m? -> .\nueva_ws.ps1 $Id -Quitar)" }
 docker run -d -it --name "${nombre}_e" --network wm-lab -p "${webE}:8200" -v "${nombre}_datos:/app/datos" --restart on-failure `

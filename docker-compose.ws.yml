@@ -8,6 +8,8 @@
 # - Todos usan la misma imagen (sd-app) del Dockerfile común; solo cambia "command".
 # - ${CENTRAL} y ${KAFKA_BROKER} salen del .env: Central y Kafka de la EC2
 #   (CENTRAL=<IP_EC2>:5050, KAFKA_BROKER=<IP_EC2>:9092). Si faltan, compose avisa y no arranca.
+# - ${REGISTRY} (<IP_EC2>:8443) es para la opción «registrarse» del Monitor. El Monitor solo se fía
+#   de WM_Registry/cert.pem: hay que copiarlo de la EC2 a este PC antes del build (docs/DESPLIEGUE_AWS.md).
 # - El Engine encuentra a su Monitor por el NOMBRE del servicio (ws1_m:6000): Docker Compose
 #   crea una red propia con DNS interno. Todos los Monitor escuchan en el 6000, pero cada uno
 #   en su contenedor, así que no chocan.
@@ -23,6 +25,8 @@ services:
     container_name: ws1_m
     ports: ["8100:8100"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS1", "Parque Norte"]
+    environment:
+      REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
     extra_hosts:
       - "host.docker.internal:host-gateway"   # para Linux; en Docker Desktop ya existe
     restart: on-failure
@@ -45,6 +49,8 @@ services:
     container_name: ws2_m
     ports: ["8101:8100"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS2", "Parque Sur"]
+    environment:
+      REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: on-failure
@@ -67,6 +73,8 @@ services:
     container_name: ws3_m
     ports: ["8102:8100"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS3", "Parque Este"]
+    environment:
+      REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: on-failure
@@ -89,6 +97,8 @@ services:
     container_name: ws4_m
     ports: ["8103:8100"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS4", "Parque Oeste"]
+    environment:
+      REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: on-failure

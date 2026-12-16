@@ -1,4 +1,4 @@
-# Despliegue de la parte cloud en AWS (EC2): Kafka + WM_Central + SQLite
+# Despliegue de la parte cloud en AWS (EC2): Kafka + WM_Central + WM_Registry + API_Central + Front + SQLite
 
 Todo lo de aquí lo hacéis vosotros (consola de AWS y terminal de la EC2). Orden:
 **A** security group → **B** preparar la EC2 (una vez) → **C** desplegar → **D** comprobar desde el
@@ -25,6 +25,9 @@ EC2 > Instancias > (vuestra instancia) > pestaña Seguridad > clic en el securit
 | TCP personalizado | TCP | 9092 | `0.0.0.0/0` | Kafka para los WS y FO del laboratorio (**ya la tenéis**) |
 | TCP personalizado | TCP | **5050** | `0.0.0.0/0` | Sockets de WM_Central (los Monitor) |
 | TCP personalizado | TCP | **8080** | `0.0.0.0/0` | Panel web de WM_Central |
+| TCP personalizado | TCP | **8443** | `0.0.0.0/0` | WM_Registry (HTTPS): alta y baja de las WS |
+| TCP personalizado | TCP | **5000** | `0.0.0.0/0` | API_Central (la usa WM_W desde el PC 1) |
+| TCP personalizado | TCP | **3000** | `0.0.0.0/0` | Front (dashboard en el navegador) |
 
 Guardar reglas. (`0.0.0.0/0` = desde cualquier IP: los PCs del laboratorio salen a Internet con
 IPs que no conocemos de antemano.)
@@ -142,12 +145,12 @@ cd ~/SISTEMAS-DISTRIBUIDOS-26-27
 bash deploy/deploy_ec2.sh
 ```
 
-Hace: `git pull` → `PUBLIC_IP` en `.env` → `docker compose -f docker-compose.cloud.yml up -d --build`
-→ muestra el estado. La primera vez tarda unos minutos (descarga Kafka y construye la imagen).
+Hace: `git pull` → `PUBLIC_IP` en `.env` → certificado de Registry (C2) →
+`docker compose -f docker-compose.cloud.yml up -d --build` → muestra el estado. La primera vez tarda unos minutos (descarga Kafka y construye la imagen).
 
 Comprobar en la EC2:
 ```bash
-docker compose -f docker-compose.cloud.yml ps        # kafka y wm_central "Up"
+docker compose -f docker-compose.cloud.yml ps        # kafka, wm_central, wm_registry, api_central y front "Up"
 docker logs wm_central | grep -E "Kafka|Topics"      # "Topics creados..." y "Kafka conectado (kafka:29092)"
 docker exec kafka kafka-topics.sh --bootstrap-server localhost:29092 --list   # ordenes, peticiones, telemetria
 docker attach wm_central                             # menú de Central (Enter muestra la ayuda)
@@ -164,19 +167,40 @@ docker compose -f docker-compose.cloud.yml down -v              # parar Y BORRAR
 
 La base de datos está en el volumen `wm-cloud_central_datos` (`/data/water.db` dentro del
 contenedor): sobrevive a reinicios, a `down` y a `--build`. Solo `down -v` la borra.
+WM_Registry y API_Central usan ese MISMO volumen: lo que da de alta Registry lo ve Central al
+autenticar. El log de auditoría (`/data/auditoria.log`) también está ahí.
+
+### C2. Certificado de WM_Registry
+
+El Monitor habla con Registry por HTTPS y solo se fía de `WM_Registry/cert.pem`, que además debe
+llevar la IP de la EC2. `deploy/deploy_ec2.sh` lo crea solo (autofirmado, `openssl`) la primera vez
+y cada vez que cambia la IP. `key.pem` (la clave privada) se queda en la EC2: no va a git ni a los PCs.
+
+Copiar el certificado al PC 2 (el de las WS), desde ese PC:
+```powershell
+scp -i labsuser.pem ubuntu@<IP_EC2>:SISTEMAS-DISTRIBUIDOS-26-27/WM_Registry/cert.pem WM_Registry/cert.pem
+docker compose -f docker-compose.ws.yml up -d --build    # --build: el cert.pem entra en la imagen
+```
+Comprobar en la EC2: `docker logs wm_registry` → «Registry escuchando en https://localhost:8443».
 
 ---
 
 ## D. Comprobar desde un PC del laboratorio
 
-PowerShell (las tres deben decir `TcpTestSucceeded : True`):
+PowerShell (todas deben decir `TcpTestSucceeded : True`):
 ```powershell
 Test-NetConnection <IP_EC2> -Port 9092
 Test-NetConnection <IP_EC2> -Port 5050
 Test-NetConnection <IP_EC2> -Port 8080
+Test-NetConnection <IP_EC2> -Port 8443
+Test-NetConnection <IP_EC2> -Port 5000
+Test-NetConnection <IP_EC2> -Port 3000
 ```
 
 - Navegador: `http://<IP_EC2>:8080` → panel de Central con «Kafka: conectado».
+- Navegador: `http://<IP_EC2>:3000` → Front con las WS.
+- Registry: en el Monitor de una WS nueva, opción «1 registrarse en Registry» → «registrada»;
+  después el Monitor entra en Central con esas credenciales.
 - Kafka de verdad (no solo el puerto), desde la raíz del repo:
   `python -m tests.ver_telemetria <IP_EC2>:9092` (se queda escuchando; Ctrl+C para salir).
   Si da error de conexión a `kafka:29092` o a `localhost`, Kafka está anunciando la dirección
@@ -186,6 +210,8 @@ En cada PC del laboratorio, el `.env` (copiado de `.env.example`) debe tener:
 ```
 KAFKA_BROKER=<IP_EC2>:9092
 CENTRAL=<IP_EC2>:5050
+REGISTRY=<IP_EC2>:8443        # PC 2 (WS)
+API_URL=http://<IP_EC2>:5000  # PC 1 (WM_W)
 ```
 
 ---

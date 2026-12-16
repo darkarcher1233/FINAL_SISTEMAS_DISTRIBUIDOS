@@ -1,4 +1,4 @@
-# docker-compose de la PARTE CLOUD (EC2 de AWS): Kafka + WM_Central (+ SQLite en un volumen)
+# docker-compose de la PARTE CLOUD (EC2 de AWS): Kafka + WM_Central + WM_Registry + API_Central + Front (+ SQLite en un volumen)
 #
 # Uso en la EC2 (desde la raíz del repo, con el .env creado):   bash deploy/deploy_ec2.sh
 #   o a mano:   docker compose -f docker-compose.cloud.yml up -d --build
@@ -9,6 +9,7 @@
 #   KAFKA_PORT    puerto de Kafka para los PCs del laboratorio   (por defecto 9092)
 #   CENTRAL_PORT  puerto de sockets de Central para los Monitor  (por defecto 5050)
 #   PANEL_PORT    puerto del panel web de Central                (por defecto 8080)
+#   REGISTRY_PORT puerto HTTPS de WM_Registry para los Monitor  (por defecto 8443)
 #
 # Kafka tiene DOS "puertas" (listeners):
 #   INTERNAL  kafka:29092              -> para Central, que está en la misma red de Docker
@@ -69,6 +70,23 @@ services:
       - central_datos:/data
     stdin_open: true                        # menú de Central con docker attach
     tty: true
+
+  wm_registry:
+    image: sd-app                           # la misma imagen que Central
+    container_name: wm_registry
+    restart: unless-stopped
+    depends_on:
+      - wm_central                          # solo para que la imagen sd-app ya esté construida
+    command: ["python", "-m", "WM_Registry.WM_Registry", "8443"]
+    ports:
+      - "${REGISTRY_PORT:-8443}:8443"       # HTTPS para los Monitor
+    environment:
+      WATER_DB: /data/water.db              # la MISMA BD que Central: Registry da de alta y Central autentica
+    volumes:
+      - central_datos:/data
+      # Certificado autofirmado con la IP de la EC2 (lo crea deploy/deploy_ec2.sh; no está en git)
+      - ./WM_Registry/cert.pem:/app/WM_Registry/cert.pem:ro
+      - ./WM_Registry/key.pem:/app/WM_Registry/key.pem:ro
 
   api_central:
     build:
