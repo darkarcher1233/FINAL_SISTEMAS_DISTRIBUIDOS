@@ -22,12 +22,17 @@ EC2 > Instancias > (vuestra instancia) > pestaña Seguridad > clic en el securit
 | Tipo | Protocolo | Puerto | Origen | Para qué |
 |---|---|---|---|---|
 | SSH | TCP | 22 | Mi IP (o `0.0.0.0/0` si usáis GitHub Actions, sección E) | Entrar a la EC2 |
-| TCP personalizado | TCP | 9092 | `0.0.0.0/0` | Kafka para los WS y FO del laboratorio (**ya la tenéis**) |
-| TCP personalizado | TCP | **5050** | `0.0.0.0/0` | Sockets de WM_Central (los Monitor) |
+| TCP personalizado | TCP | **993** | `0.0.0.0/0` | Kafka para los WS y FO del laboratorio |
+| TCP personalizado | TCP | **995** | `0.0.0.0/0` | Sockets de WM_Central (los Monitor) |
 | TCP personalizado | TCP | **8080** | `0.0.0.0/0` | Panel web de WM_Central |
 | TCP personalizado | TCP | **8443** | `0.0.0.0/0` | WM_Registry (HTTPS): alta y baja de las WS |
-| TCP personalizado | TCP | **5000** | `0.0.0.0/0` | API_Central (la usa WM_W desde el PC 1) |
-| TCP personalizado | TCP | **3000** | `0.0.0.0/0` | Front (dashboard en el navegador) |
+| TCP personalizado | TCP | **443** | `0.0.0.0/0` | API_Central (la usa WM_W desde el PC 1) |
+| TCP personalizado | TCP | **80** | `0.0.0.0/0` | Front (dashboard en el navegador) |
+
+> **¿Por qué 993, 995, 443 y 80?** La red de la universidad solo deja salir a puertos de servicios
+> conocidos (probado: 80, 443, 993, 995, 8080 y 8443 pasan; 9092, 5050, 5000 y 3000 no). Dentro de
+> los contenedores los puertos son los de siempre: solo cambia el puerto publicado en la EC2
+> (`KAFKA_PORT`, `CENTRAL_PORT`, `API_PORT`, `FRONT_PORT` en el `.env` de la EC2).
 
 Guardar reglas. (`0.0.0.0/0` = desde cualquier IP: los PCs del laboratorio salen a Internet con
 IPs que no conocemos de antemano.)
@@ -189,29 +194,29 @@ Comprobar en la EC2: `docker logs wm_registry` → «Registry escuchando en http
 
 PowerShell (todas deben decir `TcpTestSucceeded : True`):
 ```powershell
-Test-NetConnection <IP_EC2> -Port 9092
-Test-NetConnection <IP_EC2> -Port 5050
+Test-NetConnection <IP_EC2> -Port 993
+Test-NetConnection <IP_EC2> -Port 995
 Test-NetConnection <IP_EC2> -Port 8080
 Test-NetConnection <IP_EC2> -Port 8443
-Test-NetConnection <IP_EC2> -Port 5000
-Test-NetConnection <IP_EC2> -Port 3000
+Test-NetConnection <IP_EC2> -Port 443
+Test-NetConnection <IP_EC2> -Port 80
 ```
 
 - Navegador: `http://<IP_EC2>:8080` → panel de Central con «Kafka: conectado».
-- Navegador: `http://<IP_EC2>:3000` → Front con las WS.
+- Navegador: `http://<IP_EC2>` (puerto 80) → Front con las WS.
 - Registry: en el Monitor de una WS nueva, opción «1 registrarse en Registry» → «registrada»;
   después el Monitor entra en Central con esas credenciales.
 - Kafka de verdad (no solo el puerto), desde la raíz del repo:
-  `python -m tests.ver_telemetria <IP_EC2>:9092` (se queda escuchando; Ctrl+C para salir).
+  `python -m tests.ver_telemetria <IP_EC2>:993` (se queda escuchando; Ctrl+C para salir).
   Si da error de conexión a `kafka:29092` o a `localhost`, Kafka está anunciando la dirección
   equivocada: revisar `PUBLIC_IP` en el `.env` de la EC2 y volver a ejecutar C.
 
 En cada PC del laboratorio, el `.env` (copiado de `.env.example`) debe tener:
 ```
-KAFKA_BROKER=<IP_EC2>:9092
-CENTRAL=<IP_EC2>:5050
+KAFKA_BROKER=<IP_EC2>:993
+CENTRAL=<IP_EC2>:995
 REGISTRY=<IP_EC2>:8443        # PC 2 (WS)
-API_URL=http://<IP_EC2>:5000  # PC 1 (WM_W)
+API_URL=http://<IP_EC2>:443   # PC 1 (WM_W)
 ```
 
 ---

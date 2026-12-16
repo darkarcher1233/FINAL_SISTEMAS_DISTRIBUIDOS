@@ -58,9 +58,11 @@ echo "== 5/5 Estado"
 sleep 5
 $COMPOSE ps
 IP_FINAL=$(grep '^PUBLIC_IP=' .env | cut -d= -f2 || true)
-PUERTO_PANEL=$(grep '^PANEL_PORT=' .env | cut -d= -f2 || true)
+leer() { grep "^$1=" .env | cut -d= -f2 || true; }
+PUERTO_PANEL=$(leer PANEL_PORT); PUERTO_FRONT=$(leer FRONT_PORT); PUERTO_KAFKA=$(leer KAFKA_PORT)
+PUERTO_CENTRAL=$(leer CENTRAL_PORT); PUERTO_API=$(leer API_PORT); PUERTO_REGISTRY=$(leer REGISTRY_PORT)
 echo
 echo "Panel de Central:   http://$IP_FINAL:${PUERTO_PANEL:-8080}"
-echo "Front:              http://$IP_FINAL:3000"
-echo "Para los PCs del laboratorio (.env):  KAFKA_BROKER=$IP_FINAL:9092   CENTRAL=$IP_FINAL:5050"
-echo "                                      REGISTRY=$IP_FINAL:8443   API_URL=http://$IP_FINAL:5000"
+echo "Front:              http://$IP_FINAL:${PUERTO_FRONT:-3000}"
+echo "Para los PCs del laboratorio (.env):  KAFKA_BROKER=$IP_FINAL:${PUERTO_KAFKA:-9092}   CENTRAL=$IP_FINAL:${PUERTO_CENTRAL:-5050}"
+echo "                                      REGISTRY=$IP_FINAL:${PUERTO_REGISTRY:-8443}   API_URL=http://$IP_FINAL:${PUERTO_API:-5000}"

@@ -7,7 +7,7 @@
 #
 # - Todos usan la misma imagen (sd-app) del Dockerfile común; solo cambia "command".
 # - ${CENTRAL} y ${KAFKA_BROKER} salen del .env: Central y Kafka de la EC2
-#   (CENTRAL=<IP_EC2>:5050, KAFKA_BROKER=<IP_EC2>:9092). Si faltan, compose avisa y no arranca.
+#   (CENTRAL=<IP_EC2>:995, KAFKA_BROKER=<IP_EC2>:993). Si faltan, compose avisa y no arranca.
 # - ${REGISTRY} (<IP_EC2>:8443) es para la opción «registrarse» del Monitor. El Monitor solo se fía
 #   de WM_Registry/cert.pem: hay que copiarlo de la EC2 a este PC antes del build (docs/DESPLIEGUE_AWS.md).
 # - El Engine encuentra a su Monitor por el NOMBRE del servicio (ws1_m:6000): Docker Compose

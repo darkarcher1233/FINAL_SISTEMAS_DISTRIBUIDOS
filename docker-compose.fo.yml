@@ -5,7 +5,7 @@
 #   docker compose -f docker-compose.fo.yml up -d --build
 #   docker attach fo1          (menú del operario; salir sin matarlo: Ctrl+P y luego Ctrl+Q)
 #
-# El FO solo usa Kafka (no sockets): basta con KAFKA_BROKER=<IP_EC2>:9092 en el .env.
+# El FO solo usa Kafka (no sockets): basta con KAFKA_BROKER=<IP_EC2>:993 en el .env.
 # Pantallas web: FO1 http://localhost:8300 · FO2 http://localhost:8301 · FO3 :8302 · FO4 :8303
 # Los ficheros de WM_FO/peticiones/ van dentro de la imagen (COPY . .).
 
