@@ -69,8 +69,7 @@ universidad solo deja salir a puertos conocidos, así que la EC2 publica cada se
 | WM_Registry (HTTPS) | 8443 | 8443 | `REGISTRY`, `REGISTRY_PORT` |
 
 Una sola imagen Docker (`sd-app`, del `Dockerfile`) para todos los módulos; cada contenedor solo
-cambia su comando. **CI/CD** GitHub → AWS: `.github/workflows/deploy.yml` ejecuta
-`deploy/deploy_ec2.sh` por SSH en cada push a `main`.
+cambia su comando.
 
 ## Parámetros (nada fijo en el código)
 
@@ -238,7 +237,6 @@ prompts/                    Prompts de IA usados (obligatorio)
 docs/                       PROTOCOLO · GUIA_DESPLIEGUE · DESPLIEGUE_AWS · PRUEBAS_RESILIENCIA
 tests/                      Tests (pytest) y herramientas de prueba
 deploy/deploy_ec2.sh        Despliegue en la EC2
-.github/workflows/deploy.yml CI/CD: GitHub → AWS (ejecuta deploy_ec2.sh por SSH)
 docker-compose.cloud.yml    Cloud: Kafka + WM_Central + WM_Registry + API_Central + Front + SQLite
 docker-compose.ws.yml       PC 2: WS1–WS4         ·  nueva_ws.ps1  para más
 docker-compose.pc1.yml      PC 1: WM_W + FO1–FO4 (incluye docker-compose.fo.yml)

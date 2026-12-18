@@ -3,7 +3,6 @@
 #   Kafka + WM_Central + WM_Registry + API_Central + Front + SQLite
 #
 # Uso en la EC2, dentro del repo:   bash deploy/deploy_ec2.sh
-# Lo mismo lo ejecuta GitHub Actions por SSH (.github/workflows/deploy.yml): CI/CD GitHub -> AWS.
 #
 # Pasos: 1) git pull   2) PUBLIC_IP en .env   3) certificado de Registry   4) docker compose up   5) estado
 set -euo pipefail

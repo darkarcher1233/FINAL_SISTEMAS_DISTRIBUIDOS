@@ -2,7 +2,7 @@
 
 Todo lo de aquí lo hacéis vosotros (consola de AWS y terminal de la EC2). Orden:
 **A** security group → **B** preparar la EC2 (una vez) → **C** desplegar → **D** comprobar desde el
-laboratorio → **E** (opcional) CI/CD con GitHub Actions.
+laboratorio.
 
 `<IP_EC2>` = IP pública de la instancia (EC2 > Instancias > «Dirección IPv4 pública»).
 
@@ -21,7 +21,7 @@ EC2 > Instancias > (vuestra instancia) > pestaña Seguridad > clic en el securit
 
 | Tipo | Protocolo | Puerto | Origen | Para qué |
 |---|---|---|---|---|
-| SSH | TCP | 22 | Mi IP (o `0.0.0.0/0` si usáis GitHub Actions, sección E) | Entrar a la EC2 |
+| SSH | TCP | 22 | Mi IP | Entrar a la EC2 |
 | TCP personalizado | TCP | **993** | `0.0.0.0/0` | Kafka para los WS y FO del laboratorio |
 | TCP personalizado | TCP | **995** | `0.0.0.0/0` | Sockets de WM_Central (los Monitor) |
 | TCP personalizado | TCP | **8080** | `0.0.0.0/0` | Panel web de WM_Central |
@@ -234,26 +234,3 @@ CENTRAL=<IP_EC2>:995
 REGISTRY=<IP_EC2>:8443        # PC 2 (WS)
 API_URL=http://<IP_EC2>:443   # PC 1 (WM_W)
 ```
-
----
-
-## E. (Opcional) CI/CD: GitHub → AWS con GitHub Actions
-
-`.github/workflows/deploy.yml`: en cada `push` a `main` (o a mano: pestaña **Actions** >
-«Desplegar en AWS» > Run workflow), GitHub entra por SSH en la EC2 y ejecuta
-`bash deploy/deploy_ec2.sh`. Es el ciclo VS Code → GitHub → AWS que pide el enunciado.
-
-Secretos (GitHub > repo > Settings > Secrets and variables > Actions > New repository secret):
-
-| Secreto | Valor |
-|---|---|
-| `EC2_HOST` | `<IP_EC2>` (si no hay Elastic IP, actualizarlo cada vez que cambie) |
-| `EC2_USER` | `ubuntu` o `ec2-user` |
-| `EC2_SSH_KEY` | el contenido completo de `labsuser.pem` (abrirlo con un editor y copiar TODO, con las líneas `-----BEGIN` y `-----END`) |
-| `EC2_REPO_DIR` | (opcional) si el repo no está en `~/FINAL_SISTEMAS_DISTRIBUIDOS` |
-
-Qué hace falta en AWS: el puerto **22 abierto a `0.0.0.0/0`** (los servidores de GitHub no tienen
-IP fija) y el repo ya clonado en la EC2 con `git pull` funcionando sin pedir contraseña (B4).
-
-Seguridad: la clave `.pem` va **solo** como secreto de GitHub (cifrado). **Nunca** en el repo:
-el `.gitignore` ya ignora `*.pem` y `.env`.
