@@ -4,9 +4,9 @@ Escenario mínimo de la guía (si no se despliega, la práctica **no es evaluabl
 
 | Dónde | Qué | Cómo |
 |---|---|---|
-| **Cloud (AWS EC2)** | Kafka + WM_Central + SQLite | `docker-compose.cloud.yml` (llega YA desplegado) |
-| **PC1 del laboratorio** | Varios WM_FO | `docker-compose.fo.yml` (+ `nuevo_fo.ps1`) |
-| **PC2 del laboratorio** | Varias WM_WS (Monitor + Engine) | `docker-compose.ws.yml` (+ `nueva_ws.ps1`) |
+| **Cloud (AWS EC2)** | Kafka + WM_Central + WM_Registry + API_Central + Front + SQLite | `docker-compose.cloud.yml` (llega YA desplegado) |
+| **PC1 del laboratorio** | Varios WM_FO + WM_W | `pc_abuda.ps1` (+ `nuevo_fo.ps1`) |
+| **PC2 del laboratorio** | Varias WM_WS (Monitor + Engine) | `pc_vlad.ps1` (+ `nueva_ws.ps1`) |
 
 Todo con Docker, sin IDE. `<IP_EC2>` = IP pública de la EC2. Todos los comandos de los PCs son de
 **PowerShell**, en la carpeta del repo, con **Docker Desktop abierto**.
@@ -39,62 +39,52 @@ Panel: `http://<IP_EC2>:8080` → WS1 y WS2 en **gris** (Desconectadas, leídas 
 Dejar abierta esta terminal con `docker logs -f wm_central` (o `docker attach wm_central` para el
 menú de Central; salir sin pararla: **Ctrl+P, Ctrl+Q**).
 
-## 2. PC2: estaciones (WS)
+## 2. PC2 (Vlad): estaciones WS1–WS4
 
 ```powershell
-cd $HOME
 git clone https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS.git   # o: cd ...; git pull
 cd FINAL_SISTEMAS_DISTRIBUIDOS
+powershell -ExecutionPolicy Bypass -File .\pc_vlad.ps1
 ```
 
-`.env` **escribiendo la IP a mano** (si se usa una variable `$IP` que no existe en esa ventana,
-queda `KAFKA_BROKER=:993` y nada conecta):
+El script hace todo y para con un mensaje claro si algo falla: `.env` (de `.env.example`, que ya
+trae la IP y los puertos de la EC2) → comprueba Kafka, Central y Registry → descarga
+`WM_Registry/cert.pem` del propio Registry → `docker compose -f docker-compose.ws.yml up -d --build` →
+registra WS1–WS4 en Registry → espera a que Central las acepte. Al final: WS1–WS4 «en Central»
+(en el panel, en **verde**) y las pantallas: Monitor WS1 `http://localhost:8100`, Engine WS1 `:8200`,
+WS2 `:8101`/`:8201`…
 
-```powershell
-"KAFKA_BROKER=<IP_EC2>:993`nCENTRAL=<IP_EC2>:995" | Set-Content -Encoding ascii .env
-Get-Content .env              # deben verse las dos líneas CON la IP
-```
-
-Comprobar que se llega a la nube (las tres `TcpTestSucceeded : True`):
-
-```powershell
-Test-NetConnection <IP_EC2> -Port 993
-Test-NetConnection <IP_EC2> -Port 995
-Test-NetConnection <IP_EC2> -Port 8080
-```
-
-Arrancar:
-
-```powershell
-docker compose -f docker-compose.ws.yml up -d --build
-docker compose -f docker-compose.ws.yml ps      # ws1_m, ws1_e, ws2_m, ws2_e "Up"
-```
-
-→ En el panel WS1 y WS2 pasan a **verde**.
+Las credenciales quedan en volúmenes (`wsN_cred`): al repetir el script no se vuelven a registrar.
+`-Reregistrar` pide credenciales nuevas para todas.
 
 Ver lo que pasa (una ventana de PowerShell para cada uno):
 
 ```powershell
 docker logs -f ws1_m          # Monitor WS1: autenticación, health check, FUGA/RESUELTA
-docker attach ws1_e           # Engine WS1 con su menú: f avería · r reparada · m pedir riego · s parar
+docker attach ws1_m           # menú del Monitor: 1 registrarse · 2 baja · 3 reautenticarse
+docker attach ws1_e           # menú del Engine: f avería · r reparada · m pedir riego · s parar
 ```
+(Salir de `attach` sin parar el contenedor: **Ctrl+P, Ctrl+Q**.)
 
-Pantallas: Monitor WS1 `http://localhost:8100`, Engine WS1 `:8200`, Monitor WS2 `:8101`, Engine WS2 `:8201`.
-
-## 3. PC1: operarios (FO)
+## 3. PC1 (Abde): operarios FO1–FO4 y WM_W
 
 ```powershell
-cd $HOME
 git clone https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS.git   # o: cd ...; git pull
 cd FINAL_SISTEMAS_DISTRIBUIDOS
-"KAFKA_BROKER=<IP_EC2>:993`nCENTRAL=<IP_EC2>:995" | Set-Content -Encoding ascii .env
-Get-Content .env
-docker compose -f docker-compose.fo.yml up -d --build
-docker logs --tail 5 fo1      # debe salir "Conectado a Kafka (<IP_EC2>:993)"
-docker attach fo1             # menú: 1 ver WS · 2 pedir riego · 3 fichero · 0 salir  (salir sin pararlo: Ctrl+P, Ctrl+Q)
+powershell -ExecutionPolicy Bypass -File .\pc_abuda.ps1
 ```
 
-Pantallas: FO1 `http://localhost:8300`, FO2 `:8301` (arriba: «WM_Central: conectada»).
+La primera vez pide la clave de OpenWeather (`OWM_API_KEY`) y la guarda en el `.env`. Después:
+comprueba Kafka y API_Central → `docker compose -f docker-compose.pc1.yml up -d --build` (FO1–FO4 +
+WM_W) → espera a que FO1 vea Kafka y Central.
+
+```powershell
+docker attach fo1             # menú: 1 ver WS · 2 pedir riego · 3 fichero · 0 salir
+docker logs -f wm-pc1-wm_w-1  # WM_W: temperatura y alertas de clima de cada WS
+```
+
+Pantallas: FO1 `http://localhost:8300`, FO2 `:8301`, FO3 `:8302`, FO4 `:8303`, WM_W `:8400`.
+En la nube: panel de Central `http://<IP_EC2>:8080` y Front `http://<IP_EC2>`.
 
 ## 4. Demostración (sin interacción: «el sistema se inicia y se observa»)
 
@@ -116,6 +106,7 @@ Pantallas: FO1 `http://localhost:8300`, FO2 `:8301` (arriba: «WM_Central: conec
 2. En el PC2 (u otro PC con el `.env`):
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\nueva_ws.ps1 WS3 "Jardín Nuevo"
+   docker exec ws3_m python -m WM_WS.monitor_registry WS3 "Jardín Nuevo"   # registro en Registry
    ```
    Pantallas: Monitor `http://localhost:8102`, Engine `:8202`. Menú: `docker attach ws3_e`.
    Para verlo sin ejecutarlo: añadir `-SoloMostrar`. Para quitarla: `.\nueva_ws.ps1 WS3 -Quitar`.
@@ -148,19 +139,22 @@ lo que se ha matado: lo demás se reconecta solo.
 | Síntoma | Causa | Solución |
 |---|---|---|
 | `Test-NetConnection` False | Security group de la EC2 sin 993/995/8080, o IP cambiada | Revisar reglas e IP (`docs/DESPLIEGUE_AWS.md`, A) |
-| FO/WS: «Kafka no responde» o «Imposible conectar con WM_Central» y Kafka sin conectar | `.env` sin IP (`KAFKA_BROKER=:993`) | `Get-Content .env`; rehacerlo con la IP escrita; `docker compose -f <fichero> up -d` |
+| FO/WS: «Kafka no responde» o «Imposible conectar con WM_Central» y Kafka sin conectar | `.env` sin IP o con otra IP | `Get-Content .env`; corregir la IP (o borrar el `.env`) y volver a lanzar el script |
+| Monitor: «ya conectada desde otro Monitor» | Esa WS sigue en marcha en otro PC | Pararla allí (`.\pc_vlad.ps1 -Parar`) |
+| Monitor: «CREDENCIALES» | Credenciales viejas (la WS se registró desde otro PC) | `.\pc_vlad.ps1 -Reregistrar` |
+| Script: «El certificado de Registry no es de <IP>» | La IP de la EC2 ha cambiado | En la EC2 `bash deploy/deploy_ec2.sh`; nueva IP en `.env.example` y `.env` |
 | Todo conecta desde el PC pero Kafka no (sí el panel 8080) | Kafka anuncia otra IP (`PUBLIC_IP` de la EC2 mal) | En la EC2: `bash deploy/deploy_ec2.sh` de nuevo |
 | Monitor: «WS no registrada» | Falta el alta | Panel → «Dar de alta una estación» (entra sola en ≤ 3 s) |
 | `port is already allocated` | El puerto lo usa otro contenedor o programa (p. ej. una Kafka local en el 9092) | `docker ps`, `docker stop <nombre>` |
-| Compose: «Falta KAFKA_BROKER en el .env» | No hay `.env` o está mal escrito | Crearlo (pasos 2/3) |
+| Compose: «Falta KAFKA_BROKER en el .env» | `.env` mal escrito | Borrar el `.env` y volver a lanzar el script (lo copia de `.env.example`) |
 | `.\nueva_ws.ps1` no se puede ejecutar | Política de scripts de Windows | `powershell -ExecutionPolicy Bypass -File .\nueva_ws.ps1 ...` |
 | Riego de un FO: «Operario no válido» | El operario no existe en Central | Panel → «Operarios dados de alta» |
 
 ## 8. Al terminar
 
 ```powershell
-docker compose -f docker-compose.fo.yml down        # PC1  (+ .\nuevo_fo.ps1 FO3 -Quitar si se lanzó)
-docker compose -f docker-compose.ws.yml down        # PC2  (+ .\nueva_ws.ps1 WS3 -Quitar)
+powershell -ExecutionPolicy Bypass -File .\pc_abuda.ps1 -Parar    # PC1
+powershell -ExecutionPolicy Bypass -File .\pc_vlad.ps1 -Parar     # PC2  (+ .\nueva_ws.ps1 WSn -Quitar si se lanzó)
 ```
 La EC2 puede quedarse encendida (o `docker compose -f docker-compose.cloud.yml down`: la BD se conserva).
 

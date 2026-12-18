@@ -25,6 +25,8 @@ import ssl
 RAIZ = os.environ.get("WM_CONFIG_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CERT = os.path.join(RAIZ, "WM_Registry", "cert.pem")
 RUTA_ENV = os.path.join(RAIZ, ".env")
+# Carpeta de credenciales_<WS>.json. En Docker es un volumen: así sobreviven a recrear el contenedor
+DIR_CREDENCIALES = os.environ.get("WM_CREDENCIALES_DIR") or RAIZ
 TIMEOUT = 5   # segundos de espera máxima
 
 
@@ -33,7 +35,7 @@ class ErrorRegistry(Exception):
 
 
 def ruta_credenciales(ws_id):
-    return os.path.join(RAIZ, "credenciales_" + ws_id + ".json")
+    return os.path.join(DIR_CREDENCIALES, "credenciales_" + ws_id + ".json")
 
 
 def leer_password(ws_id):
@@ -127,3 +129,26 @@ def darse_de_baja(ws_id):
             os.remove(ruta_credenciales(ws_id))
     except OSError as error:
         raise ErrorRegistry(f"{ws_id} dada de baja, pero no se borraron las credenciales: {error}")
+
+
+if __name__ == "__main__":
+    # Para los scripts del laboratorio (pc_vlad.ps1), dentro del contenedor del Monitor:
+    #   python -m WM_WS.monitor_registry WS1 "Parque Norte" [--forzar]
+    # Registra la WS solo si aún no tiene credenciales (--forzar: aunque las tenga).
+    # El Monitor en marcha las lee en su siguiente intento y entra solo en Central.
+    import sys
+
+    argumentos = [a for a in sys.argv[1:] if a != "--forzar"]
+    if len(argumentos) != 2:
+        print('USO: python -m WM_WS.monitor_registry <id_ws> <ubicacion> [--forzar]')
+        sys.exit(2)
+    ws, lugar = argumentos
+    if leer_password(ws) and "--forzar" not in sys.argv:
+        print(f"{ws} ya estaba registrada")
+        sys.exit(0)
+    try:
+        registrarse(ws, lugar)
+    except ErrorRegistry as error:
+        print(f"{ws}: imposible registrarse: {error}")
+        sys.exit(1)
+    print(f"{ws} registrada en Registry")

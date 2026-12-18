@@ -9,7 +9,8 @@
 # - ${CENTRAL} y ${KAFKA_BROKER} salen del .env: Central y Kafka de la EC2
 #   (CENTRAL=<IP_EC2>:995, KAFKA_BROKER=<IP_EC2>:993). Si faltan, compose avisa y no arranca.
 # - ${REGISTRY} (<IP_EC2>:8443) es para la opción «registrarse» del Monitor. El Monitor solo se fía
-#   de WM_Registry/cert.pem: hay que copiarlo de la EC2 a este PC antes del build (docs/DESPLIEGUE_AWS.md).
+#   de WM_Registry/cert.pem, que tiene que estar en este PC antes del build. pc_vlad.ps1 lo descarga,
+#   levanta este compose y registra WS1–WS4 en Registry (credenciales en los volúmenes wsN_cred).
 # - El Engine encuentra a su Monitor por el NOMBRE del servicio (ws1_m:6000): Docker Compose
 #   crea una red propia con DNS interno. Todos los Monitor escuchan en el 6000, pero cada uno
 #   en su contenedor, así que no chocan.
@@ -27,9 +28,14 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS1", "Parque Norte"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      WM_CREDENCIALES_DIR: /app/credenciales
+    volumes:
+      - ws1_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
     extra_hosts:
       - "host.docker.internal:host-gateway"   # para Linux; en Docker Desktop ya existe
     restart: on-failure
+    stdin_open: true   # menú: 1 registrarse · 2 baja · 3 reautenticarse (docker attach ws1_m)
+    tty: true
 
   ws1_e:
     image: sd-app
@@ -53,9 +59,14 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS2", "Parque Sur"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      WM_CREDENCIALES_DIR: /app/credenciales
+    volumes:
+      - ws2_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: on-failure
+    stdin_open: true   # menú: 1 registrarse · 2 baja · 3 reautenticarse (docker attach ws2_m)
+    tty: true
 
   ws2_e:
     image: sd-app
@@ -79,9 +90,14 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS3", "Parque Este"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      WM_CREDENCIALES_DIR: /app/credenciales
+    volumes:
+      - ws3_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: on-failure
+    stdin_open: true   # menú: 1 registrarse · 2 baja · 3 reautenticarse (docker attach ws3_m)
+    tty: true
 
   ws3_e:
     image: sd-app
@@ -105,9 +121,14 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS4", "Parque Oeste"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      WM_CREDENCIALES_DIR: /app/credenciales
+    volumes:
+      - ws4_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: on-failure
+    stdin_open: true   # menú: 1 registrarse · 2 baja · 3 reautenticarse (docker attach ws4_m)
+    tty: true
 
   ws4_e:
     image: sd-app
@@ -129,3 +150,7 @@ volumes:
   ws2_datos:
   ws3_datos:
   ws4_datos:
+  ws1_cred:
+  ws2_cred:
+  ws3_cred:
+  ws4_cred:
