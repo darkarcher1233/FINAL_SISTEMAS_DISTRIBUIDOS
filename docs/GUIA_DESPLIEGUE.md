@@ -16,7 +16,7 @@ Todo con Docker, sin IDE. `<IP_EC2>` = IP pública de la EC2. Todos los comandos
 ## 0. Antes del día (con tiempo)
 
 - [ ] Parte cloud desplegada y probada siguiendo `docs/DESPLIEGUE_AWS.md` (security group con
-      9092, 5050 y 8080; swap; `bash deploy/deploy_ec2.sh`). Mejor con **Elastic IP** (la IP no cambia).
+      993, 995, 8080, 8443, 443 y 80; swap; `bash deploy/deploy_ec2.sh`). Mejor con **Elastic IP** (la IP no cambia).
 - [ ] Todo subido a GitHub (`main`) y el profesor con acceso al repo.
 - [ ] `Nombres.txt` con los apellidos y los prompts de IA en `prompts/`.
 - [ ] Guía de corrección impresa a doble cara con la columna «E.» rellenada.
@@ -28,7 +28,7 @@ Si no hay Elastic IP, apuntar la **IP pública nueva**.
 
 ```bash
 ssh -i labsuser.pem ubuntu@<IP_EC2>            # o ec2-user@ en Amazon Linux
-cd ~/SISTEMAS-DISTRIBUIDOS-26-27
+cd ~/FINAL_SISTEMAS_DISTRIBUIDOS
 bash deploy/deploy_ec2.sh                      # git pull + IP pública + docker compose up -d --build
 docker compose -f docker-compose.cloud.yml ps  # kafka y wm_central "Up"
 docker logs -f wm_central                      # "Kafka conectado (kafka:29092)"  (Ctrl+C solo sale del log)
@@ -43,23 +43,23 @@ menú de Central; salir sin pararla: **Ctrl+P, Ctrl+Q**).
 
 ```powershell
 cd $HOME
-git clone https://github.com/darkarcher1233/SISTEMAS-DISTRIBUIDOS-26-27.git   # o: cd ...; git pull
-cd SISTEMAS-DISTRIBUIDOS-26-27
+git clone https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS.git   # o: cd ...; git pull
+cd FINAL_SISTEMAS_DISTRIBUIDOS
 ```
 
 `.env` **escribiendo la IP a mano** (si se usa una variable `$IP` que no existe en esa ventana,
-queda `KAFKA_BROKER=:9092` y nada conecta):
+queda `KAFKA_BROKER=:993` y nada conecta):
 
 ```powershell
-"KAFKA_BROKER=<IP_EC2>:9092`nCENTRAL=<IP_EC2>:5050" | Set-Content -Encoding ascii .env
+"KAFKA_BROKER=<IP_EC2>:993`nCENTRAL=<IP_EC2>:995" | Set-Content -Encoding ascii .env
 Get-Content .env              # deben verse las dos líneas CON la IP
 ```
 
 Comprobar que se llega a la nube (las tres `TcpTestSucceeded : True`):
 
 ```powershell
-Test-NetConnection <IP_EC2> -Port 9092
-Test-NetConnection <IP_EC2> -Port 5050
+Test-NetConnection <IP_EC2> -Port 993
+Test-NetConnection <IP_EC2> -Port 995
 Test-NetConnection <IP_EC2> -Port 8080
 ```
 
@@ -85,12 +85,12 @@ Pantallas: Monitor WS1 `http://localhost:8100`, Engine WS1 `:8200`, Monitor WS2 
 
 ```powershell
 cd $HOME
-git clone https://github.com/darkarcher1233/SISTEMAS-DISTRIBUIDOS-26-27.git   # o: cd ...; git pull
-cd SISTEMAS-DISTRIBUIDOS-26-27
-"KAFKA_BROKER=<IP_EC2>:9092`nCENTRAL=<IP_EC2>:5050" | Set-Content -Encoding ascii .env
+git clone https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS.git   # o: cd ...; git pull
+cd FINAL_SISTEMAS_DISTRIBUIDOS
+"KAFKA_BROKER=<IP_EC2>:993`nCENTRAL=<IP_EC2>:995" | Set-Content -Encoding ascii .env
 Get-Content .env
 docker compose -f docker-compose.fo.yml up -d --build
-docker logs --tail 5 fo1      # debe salir "Conectado a Kafka (<IP_EC2>:9092)"
+docker logs --tail 5 fo1      # debe salir "Conectado a Kafka (<IP_EC2>:993)"
 docker attach fo1             # menú: 1 ver WS · 2 pedir riego · 3 fichero · 0 salir  (salir sin pararlo: Ctrl+P, Ctrl+Q)
 ```
 
@@ -147,8 +147,8 @@ lo que se ha matado: lo demás se reconecta solo.
 
 | Síntoma | Causa | Solución |
 |---|---|---|
-| `Test-NetConnection` False | Security group de la EC2 sin 9092/5050/8080, o IP cambiada | Revisar reglas e IP (`docs/DESPLIEGUE_AWS.md`, A) |
-| FO/WS: «Kafka no responde» o «Imposible conectar con WM_Central» y Kafka sin conectar | `.env` sin IP (`KAFKA_BROKER=:9092`) | `Get-Content .env`; rehacerlo con la IP escrita; `docker compose -f <fichero> up -d` |
+| `Test-NetConnection` False | Security group de la EC2 sin 993/995/8080, o IP cambiada | Revisar reglas e IP (`docs/DESPLIEGUE_AWS.md`, A) |
+| FO/WS: «Kafka no responde» o «Imposible conectar con WM_Central» y Kafka sin conectar | `.env` sin IP (`KAFKA_BROKER=:993`) | `Get-Content .env`; rehacerlo con la IP escrita; `docker compose -f <fichero> up -d` |
 | Todo conecta desde el PC pero Kafka no (sí el panel 8080) | Kafka anuncia otra IP (`PUBLIC_IP` de la EC2 mal) | En la EC2: `bash deploy/deploy_ec2.sh` de nuevo |
 | Monitor: «WS no registrada» | Falta el alta | Panel → «Dar de alta una estación» (entra sola en ≤ 3 s) |
 | `port is already allocated` | El puerto lo usa otro contenedor o programa (p. ej. una Kafka local en el 9092) | `docker ps`, `docker stop <nombre>` |

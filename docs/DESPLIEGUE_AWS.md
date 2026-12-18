@@ -113,7 +113,7 @@ docker rm -f kafka            # (cambiar "kafka" por su nombre si es otro)
 Si el repo es **público**:
 ```bash
 cd ~
-git clone https://github.com/darkarcher1233/SISTEMAS-DISTRIBUIDOS-26-27.git
+git clone https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS.git
 ```
 
 Si es **privado**, GitHub pide usuario y **token** (no la contraseña): GitHub > Settings >
@@ -121,20 +121,20 @@ Developer settings > Personal access tokens > Fine-grained tokens > Generate new
 Repository access: solo este repo > Permissions: Contents = Read-only. Después:
 ```bash
 cd ~
-git clone https://github.com/darkarcher1233/SISTEMAS-DISTRIBUIDOS-26-27.git
+git clone https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS.git
 # Username: vuestro usuario de GitHub      Password: el token
-git -C SISTEMAS-DISTRIBUIDOS-26-27 config credential.helper store   # para que git pull no lo vuelva a pedir
+git -C FINAL_SISTEMAS_DISTRIBUIDOS config credential.helper store   # para que git pull no lo vuelva a pedir
 ```
 
 Mientras el trabajo esté en la rama `release1-final` (antes de pasarla a `main`):
 ```bash
-git -C ~/SISTEMAS-DISTRIBUIDOS-26-27 checkout release1-final
+git -C ~/FINAL_SISTEMAS_DISTRIBUIDOS checkout release1-final
 ```
 
 ### B5. Crear el .env de la EC2
 
 ```bash
-cd ~/SISTEMAS-DISTRIBUIDOS-26-27
+cd ~/FINAL_SISTEMAS_DISTRIBUIDOS
 cp .env.example .env
 ```
 
@@ -146,7 +146,7 @@ No hace falta editarlo: `deploy/deploy_ec2.sh` escribe `PUBLIC_IP` solo (las lí
 ## C. Desplegar (y cada vez que haya cambios en GitHub)
 
 ```bash
-cd ~/SISTEMAS-DISTRIBUIDOS-26-27
+cd ~/FINAL_SISTEMAS_DISTRIBUIDOS
 bash deploy/deploy_ec2.sh
 ```
 
@@ -183,7 +183,7 @@ y cada vez que cambia la IP. `key.pem` (la clave privada) se queda en la EC2: no
 
 Copiar el certificado al PC 2 (el de las WS), desde ese PC:
 ```powershell
-scp -i labsuser.pem ubuntu@<IP_EC2>:SISTEMAS-DISTRIBUIDOS-26-27/WM_Registry/cert.pem WM_Registry/cert.pem
+scp -i labsuser.pem ubuntu@<IP_EC2>:FINAL_SISTEMAS_DISTRIBUIDOS/WM_Registry/cert.pem WM_Registry/cert.pem
 docker compose -f docker-compose.ws.yml up -d --build    # --build: el cert.pem entra en la imagen
 ```
 Comprobar en la EC2: `docker logs wm_registry` → «Registry escuchando en https://localhost:8443».
@@ -234,7 +234,7 @@ Secretos (GitHub > repo > Settings > Secrets and variables > Actions > New repos
 | `EC2_HOST` | `<IP_EC2>` (si no hay Elastic IP, actualizarlo cada vez que cambie) |
 | `EC2_USER` | `ubuntu` o `ec2-user` |
 | `EC2_SSH_KEY` | el contenido completo de `labsuser.pem` (abrirlo con un editor y copiar TODO, con las líneas `-----BEGIN` y `-----END`) |
-| `EC2_REPO_DIR` | (opcional) si el repo no está en `~/SISTEMAS-DISTRIBUIDOS-26-27` |
+| `EC2_REPO_DIR` | (opcional) si el repo no está en `~/FINAL_SISTEMAS_DISTRIBUIDOS` |
 
 Qué hace falta en AWS: el puerto **22 abierto a `0.0.0.0/0`** (los servidores de GitHub no tienen
 IP fija) y el repo ya clonado en la EC2 con `git pull` funcionando sin pedir contraseña (B4).

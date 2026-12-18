@@ -5,7 +5,7 @@
 #   EC2_HOST     IP pública actual de la EC2 (en el Learner Lab cambia: actualizarla al arrancar el lab)
 #   EC2_USER     usuario SSH: ubuntu (AMI Ubuntu) o ec2-user (Amazon Linux)
 #   EC2_SSH_KEY  contenido COMPLETO del fichero .pem (labsuser.pem), incluidas las líneas BEGIN/END
-#   EC2_REPO_DIR (opcional) carpeta del repo en la EC2; por defecto ~/SISTEMAS-DISTRIBUIDOS-26-27
+#   EC2_REPO_DIR (opcional) carpeta del repo en la EC2; por defecto ~/FINAL_SISTEMAS_DISTRIBUIDOS
 
 name: Desplegar en AWS
 
@@ -26,5 +26,5 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           command_timeout: 15m
           script: |
-            cd ${{ secrets.EC2_REPO_DIR || '~/SISTEMAS-DISTRIBUIDOS-26-27' }}   # sin comillas: así ~ se expande
+            cd ${{ secrets.EC2_REPO_DIR || '~/FINAL_SISTEMAS_DISTRIBUIDOS' }}   # sin comillas: así ~ se expande
             bash deploy/deploy_ec2.sh
