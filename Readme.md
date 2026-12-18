@@ -105,6 +105,12 @@ pantalla y en la opción **3** de su consola.
 La auditoría se guarda en SQLite y en `auditoria.log` junto a la base de datos. Para usar
 otra ruta, define `AUDIT_LOG` en Central, API_Central y Registry.
 
+Seguridad del socket Monitor ⇄ Central: con `CENTRAL_TLS=1` (por defecto en los docker-compose)
+va dentro de TLS con el certificado de WM_Registry. El password que entrega Registry caduca a los
+`TOKEN_CADUCIDAD_MIN` minutos (1440 por defecto). En Registry, el alta de una WS nueva es libre;
+consultar, dar de baja o volver a dar de alta una WS exige `Authorization: Bearer <password de la WS>`
+o `Bearer <CENTRAL_ADMIN_TOKEN>`.
+
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /api/ws` | Estaciones y estado de registro, autenticación, clave y clima |

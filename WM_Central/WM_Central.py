@@ -40,13 +40,20 @@ RELEASE 2 · CIFRADO (common/crypto_utils.py)
     (_emitir_orden). Si la WS no tiene clave, la orden no se envía. El resto de 'ordenes'
     (ESTADO_WS, AUTORIZADO, DENEGADO, AVISO, RESUMEN...) es para los FO y va en claro.
 
+RELEASE 2 · TLS EN LOS SOCKETS (CENTRAL_TLS=1, lo pone docker-compose.cloud.yml)
+  - El socket con cada Monitor va dentro de TLS con el mismo certificado que WM_Registry
+    (WM_Registry/cert.pem y key.pem). Así el password de REG, la clave de OK#<clave> y los
+    VIVO / FUGA / RESUELTA viajan cifrados.
+
 ESTADOS: DISPONIBLE · REGANDO · FUGA · FUERA_SERVICIO · DESCONECTADA
 MENSAJES: docs/PROTOCOLO.md
 -------------------------------------------------------------------------------
 Basado en ejemplos/servidor_concurrente.py: un hilo por cada Monitor conectado.
 """
 
+import os
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -110,6 +117,10 @@ estaciones = {}
 # Socket del Monitor por el que se ha registrado cada WS conectada: {ws_id: conn}
 # Sirve para saber qué WS pasa a DESCONECTADA cuando se cierra un socket.
 conexiones = {}
+
+# Contexto TLS del socket de los Monitor: lo crea main() si CENTRAL_TLS=1; None = sin TLS
+_tls = None
+CERT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "WM_Registry")
 
 # Último mensaje de presencia de cada operario (hora del broker).
 presencia_fo = {}
@@ -268,6 +279,8 @@ def autenticar_ws(conn, ws_id, ubicacion, password, *, reautenticar=False):
             return "NO_REGISTRADA", None
         if ws["password_hash"] is None or not comprobar_password(password, ws["password_hash"]):
             return "CREDENCIALES", None
+        if ws["password_caduca"] is not None and time.time() > ws["password_caduca"]:
+            return "CREDENCIALES_CADUCADAS", None   # hay que volver a registrarse en Registry
         if ws["clave_revocada"] and not reautenticar:
             return "CLAVE_REVOCADA", None
         if reautenticar and not ws["clave_revocada"]:
@@ -1072,6 +1085,8 @@ def atender_monitor(conn, addr):
     ws_id = None  # la WS de este Monitor: se sabe cuando llega su REG
 
     try:
+        if _tls is not None:
+            conn = _tls.wrap_socket(conn, server_side=True)   # handshake TLS en este hilo
         while True:
             msg = recibir(conn)
             if msg is None:  # el Monitor ha cerrado el socket
@@ -1126,7 +1141,9 @@ def atender_monitor(conn, addr):
             log(f"AVISO: sin mensajes de vida del Monitor de {ws_id} en {TIMEOUT_VIDA} s")
     except (OSError, ValueError) as e:
         # OSError: la conexión se ha cortado de golpe · ValueError: la cabecera no es un número
-        if ws_id is not None:
+        if isinstance(e, ssl.SSLError):
+            log(f"AVISO: conexión TLS rechazada desde {origen} ({e.reason})", "AVISO")
+        elif ws_id is not None:
             log(f"AVISO: conexión con el Monitor de {ws_id} cortada ({type(e).__name__})")
     finally:
         conn.close()
@@ -1150,6 +1167,10 @@ def main():
         sys.exit(1)
     broker = sys.argv[2]
     info["broker"] = broker
+    global _tls
+    if os.environ.get("CENTRAL_TLS") == "1":
+        _tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        _tls.load_cert_chain(os.path.join(CERT_DIR, "cert.pem"), os.path.join(CERT_DIR, "key.pem"))
     info["puerto_sockets"] = puerto
 
     servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1164,7 +1185,8 @@ def main():
 
     crear_tablas()
     cargar_estaciones()
-    log(f"WM_Central escuchando en el puerto {puerto} (broker Kafka {broker})", "OK")
+    log(f"WM_Central escuchando en el puerto {puerto} {'con TLS' if _tls else 'SIN TLS'} "
+        f"(broker Kafka {broker})", "OK")
     with lock:
         imprimir_tabla()
 

@@ -11,6 +11,8 @@
 #   PANEL_PORT    puerto del panel web de Central                (por defecto 8080)
 #   REGISTRY_PORT puerto HTTPS de WM_Registry para los Monitor  (por defecto 8443)
 #   KAFKA_PROTOCOLO  SSL para cifrar Kafka con los PCs del laboratorio (por defecto PLAINTEXT)
+#   CENTRAL_TLS   1 = sockets de Central con TLS (por defecto 1; igual en el PC de las WS)
+#   TOKEN_CADUCIDAD_MIN  minutos que vale el password que entrega Registry (por defecto 1440)
 #
 # Kafka tiene DOS "puertas" (listeners):
 #   INTERNAL  kafka:29092              -> para Central, que está en la misma red de Docker
@@ -77,8 +79,11 @@ services:
       PANEL_PORT: "8080"                    # dentro del contenedor (escucha en 0.0.0.0)
       WATER_DB: /data/water.db              # la BD SQLite vive en el volumen
       CENTRAL_ADMIN_TOKEN: "${CENTRAL_ADMIN_TOKEN:-}"
+      CENTRAL_TLS: "${CENTRAL_TLS:-1}"      # sockets de los Monitor dentro de TLS (certificado de Registry)
     volumes:
       - central_datos:/data
+      - ./WM_Registry/cert.pem:/app/WM_Registry/cert.pem:ro
+      - ./WM_Registry/key.pem:/app/WM_Registry/key.pem:ro
     stdin_open: true                        # menú de Central con docker attach
     tty: true
 
@@ -93,6 +98,8 @@ services:
       - "${REGISTRY_PORT:-8443}:8443"       # HTTPS para los Monitor
     environment:
       WATER_DB: /data/water.db              # la MISMA BD que Central: Registry da de alta y Central autentica
+      CENTRAL_ADMIN_TOKEN: "${CENTRAL_ADMIN_TOKEN:-}"     # el administrador puede dar de baja cualquier WS
+      TOKEN_CADUCIDAD_MIN: "${TOKEN_CADUCIDAD_MIN:-1440}" # minutos que vale el password que da Registry
     volumes:
       - central_datos:/data
       # Certificado autofirmado con la IP de la EC2 (lo crea deploy/deploy_ec2.sh; no está en git)

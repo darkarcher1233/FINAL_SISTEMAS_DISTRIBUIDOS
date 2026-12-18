@@ -71,14 +71,19 @@ def _direccion_registry():
     return host, int(puerto)
 
 
-def _peticion(metodo, ruta, datos=None):
-    """Hace la petición HTTPS. Devuelve (código HTTP, dict de la respuesta)."""
+def _peticion(metodo, ruta, datos=None, ws_id=None):
+    """Hace la petición HTTPS. Devuelve (código HTTP, dict de la respuesta).
+    ws_id: si hay credenciales guardadas, se manda su password (Registry lo pide para todo menos
+    el primer alta)."""
     host, puerto = _direccion_registry()
     if not os.path.isfile(CERT):
         raise ErrorRegistry("Falta el certificado del Registry: " + CERT)
 
     cuerpo = None
     cabeceras = {}
+    password = leer_password(ws_id) if ws_id else None
+    if password:
+        cabeceras["Authorization"] = "Bearer " + password
     if datos is not None:
         cuerpo = json.dumps(datos).encode("utf-8")
         cabeceras["Content-Type"] = "application/json"
@@ -104,7 +109,7 @@ def _peticion(metodo, ruta, datos=None):
 def registrarse(ws_id, ubicacion):
     """Da de alta la WS en Registry y guarda las credenciales que devuelve."""
     datos = {"id": ws_id, "ubicacion": ubicacion}
-    codigo, respuesta = _peticion("POST", "/ws", datos)
+    codigo, respuesta = _peticion("POST", "/ws", datos, ws_id)
     if codigo != 201:
         raise ErrorRegistry(f"Registry respondió {codigo}: {respuesta.get('error', '')}")
     password = respuesta.get("password")
@@ -120,7 +125,7 @@ def registrarse(ws_id, ubicacion):
 
 def darse_de_baja(ws_id):
     """Da de baja la WS en Registry y borra sus credenciales."""
-    codigo, respuesta = _peticion("DELETE", "/ws/" + ws_id)
+    codigo, respuesta = _peticion("DELETE", "/ws/" + ws_id, ws_id=ws_id)
     if codigo != 200:
         raise ErrorRegistry(f"Registry respondió {codigo}: {respuesta.get('error', '')}")
 

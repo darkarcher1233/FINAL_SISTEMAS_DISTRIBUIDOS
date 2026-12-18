@@ -101,7 +101,8 @@ def crear_tablas():
             for col, tipo in [("password_hash", "TEXT"), ("clave_sim", "TEXT"),
                               ("autenticada", "INTEGER DEFAULT 0"),
                               ("alerta_clima", "INTEGER DEFAULT 0"),
-                              ("clave_revocada", "INTEGER NOT NULL DEFAULT 0")]:
+                              ("clave_revocada", "INTEGER NOT NULL DEFAULT 0"),
+                              ("password_caduca", "REAL")]:   # epoch en s; NULL = no caduca
                 if col not in existentes:
                     conn.execute(f"ALTER TABLE estaciones ADD COLUMN {col} {tipo}")
             if "bloqueo_manual" not in existentes:
@@ -396,19 +397,20 @@ def comprobar_password(password, guardado):
     return hmac.compare_digest(hash_nuevo, hash_guardado)
 
 
-def registrar_ws(id_estacion, ubicacion, password):
-    """Alta (o re-alta) de una WS con su password_hash."""
+def registrar_ws(id_estacion, ubicacion, password, caduca=None):
+    """Alta (o re-alta) de una WS con su password_hash. caduca: epoch (s) en que el password deja
+    de valer para autenticarse en Central; None = no caduca."""
     _ensure_tables()
     ph = _hash_password(password)
     with DB_LOCK:
         conn = _connect()
         try:
             conn.execute(
-                "INSERT INTO estaciones(id, ubicacion, estado, password_hash) "
-                "VALUES (?, ?, 'DESCONECTADA', ?) "
+                "INSERT INTO estaciones(id, ubicacion, estado, password_hash, password_caduca) "
+                "VALUES (?, ?, 'DESCONECTADA', ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET ubicacion = excluded.ubicacion, "
-                "password_hash = excluded.password_hash",
-                (id_estacion, ubicacion, ph),
+                "password_hash = excluded.password_hash, password_caduca = excluded.password_caduca",
+                (id_estacion, ubicacion, ph, caduca),
             )
             conn.commit()
         finally:

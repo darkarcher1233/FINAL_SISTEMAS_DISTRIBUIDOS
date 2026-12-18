@@ -28,6 +28,7 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS1", "Parque Norte"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      CENTRAL_TLS: "${CENTRAL_TLS:-1}"   # socket con Central dentro de TLS (WM_Registry/cert.pem)
       WM_CREDENCIALES_DIR: /app/credenciales
     volumes:
       - ws1_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
@@ -59,6 +60,7 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS2", "Parque Sur"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      CENTRAL_TLS: "${CENTRAL_TLS:-1}"   # socket con Central dentro de TLS (WM_Registry/cert.pem)
       WM_CREDENCIALES_DIR: /app/credenciales
     volumes:
       - ws2_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
@@ -90,6 +92,7 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS3", "Parque Este"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      CENTRAL_TLS: "${CENTRAL_TLS:-1}"   # socket con Central dentro de TLS (WM_Registry/cert.pem)
       WM_CREDENCIALES_DIR: /app/credenciales
     volumes:
       - ws3_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor
@@ -121,6 +124,7 @@ services:
     command: ["python", "-m", "WM_WS.WM_WS_M", "6000", "${CENTRAL:?Falta CENTRAL en el .env}", "WS4", "Parque Oeste"]
     environment:
       REGISTRY: "${REGISTRY:-}"   # WM_Registry de la EC2 (HTTPS), p. ej. <IP_EC2>:8443
+      CENTRAL_TLS: "${CENTRAL_TLS:-1}"   # socket con Central dentro de TLS (WM_Registry/cert.pem)
       WM_CREDENCIALES_DIR: /app/credenciales
     volumes:
       - ws4_cred:/app/credenciales   # credenciales de Registry: sobreviven a recrear el contenedor

@@ -9,6 +9,7 @@ QUÉ TIENE
         Deja el socket ABIERTO: si se cierra, Central marca la WS como DESCONECTADA.
   - mantener_conexion(...)  -> hilo: registra y, si se pierde la conexión con Central
         (Central parada, red caída), vuelve a registrarse cada REINTENTO segundos.
+  - Con CENTRAL_TLS=1 el socket va dentro de TLS (certificado WM_Registry/cert.pem)
   - _latido()             -> envía  VIVO#<ws_id>  cada 2 s (mensaje de vida)
   - notificar_fuga()      -> envía  FUGA#<ws_id>
   - notificar_resuelta()  -> envía  RESUELTA#<ws_id>
@@ -23,10 +24,11 @@ Usa common/sockets_utils.py (enviar / recibir). Mensajes: docs/PROTOCOLO.md
 """
 
 import socket
+import ssl
 import threading
 
 from common.sockets_utils import enviar, recibir
-from WM_WS.monitor_registry import leer_password
+from WM_WS.monitor_registry import CERT, _leer_variable, leer_password
 
 REINTENTO = 3   # segundos entre intentos de registro
 LATIDO = 2      # segundos entre mensajes de vida (VIVO#<id>); Central da la WS por perdida a los 6 s
@@ -90,6 +92,12 @@ def registrar(ip_central, puerto, ws_id, ubicacion, silencioso=False):
   manual = _reautenticar.is_set()
   try:
     conexion = socket.create_connection((ip_central, puerto), timeout=5)
+    if _leer_variable("CENTRAL_TLS") == "1":
+      # Solo nos fiamos de NUESTRO certificado (el de WM_Registry, también lo usa Central).
+      # No se mira el nombre del host: el certificado ya está fijado y nadie más tiene su key.pem
+      contexto = ssl.create_default_context(cafile=CERT)
+      contexto.check_hostname = False
+      conexion = contexto.wrap_socket(conexion)
     tipo = "REAUTENTICAR" if manual else "REG"
     enviar(conexion, f"{tipo}#{ws_id}#{ubicacion}#{password}")
     respuesta = recibir(conexion)

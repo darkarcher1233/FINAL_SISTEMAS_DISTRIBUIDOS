@@ -6,13 +6,15 @@
 ## 1. Sockets (Semana 1)
 
 Protocolo de clase: cabecera de longitud (`HEADER = 64` bytes, UTF-8) + mensaje con campos separados por `#`.
+Release 2: con `CENTRAL_TLS=1` (por defecto en Docker) el socket Monitor ⇄ Central va dentro de TLS
+con el certificado de WM_Registry (`WM_Registry/cert.pem` y `key.pem`).
 Implementación: `common/sockets_utils.py`.
 
 ### Central ⇄ Monitor (Abde)
 
 | Sentido | Mensaje | Respuesta | Significado |
 |---|---|---|---|
-| Monitor → Central | `REG#<ws_id>#<ubicacion>` | `OK` / `ERROR#<motivo>` | Autenticación de la WS → DISPONIBLE. Motivos de `ERROR`: `WS no registrada` (no está dada de alta en Central), `WS ya conectada desde otro Monitor`, formato incorrecto. El Monitor reintenta cada 3 s |
+| Monitor → Central | `REG#<ws_id>#<ubicacion>#<password>` | `OK#<clave>` / `ERROR#<motivo>` | Autenticación de la WS → DISPONIBLE y clave Fernet de la sesión (Release 2). Motivos de `ERROR`: `NO_REGISTRADA`, `CREDENCIALES`, `CREDENCIALES_CADUCADAS`, `CLAVE_REVOCADA`, `WS ya conectada desde otro Monitor`, formato incorrecto. El Monitor reintenta cada 3 s |
 | Monitor → Central | `FUGA#<ws_id>` | – | El Engine no responde o responde KO → FUGA |
 | Monitor → Central | `RESUELTA#<ws_id>` | – | El Engine vuelve a OK → DISPONIBLE |
 | Monitor → Central | `VIVO#<ws_id>` (cada 2 s) | – | Mensaje de vida |
