@@ -4,7 +4,7 @@ import threading
 from API_Central.API_Central import create_app
 from WM_Central import WM_Central as central, db
 from WM_WS import WM_WS_E as engine
-from common.cifrado import cifrar, descifrar
+from common.crypto_utils import cifrar, descifrar
 from common.sockets_utils import enviar, recibir
 
 
@@ -56,7 +56,7 @@ def test_alerta_durante_riego_preserva_fin_y_restaura(monkeypatch):
     central.sincronizar_clima(prod)
     orden = prod.mensajes[-1]
     assert set(orden) == {"ws_id", "data"}
-    assert descifrar(orden["data"], clave) == {"ws_id": "WS-CLIMA", "tipo": "PARADA"}
+    assert descifrar(clave, orden) == {"ws_id": "WS-CLIMA", "tipo": "PARADA"}
     assert ws["estado"] == central.REGANDO
 
     central.procesar_telemetria(
@@ -67,7 +67,7 @@ def test_alerta_durante_riego_preserva_fin_y_restaura(monkeypatch):
 
     avisar_clima(api, False)
     central.sincronizar_clima(prod)
-    assert descifrar(prod.mensajes[-1]["data"], clave)["tipo"] == "RESTAURAR_CLIMA"
+    assert descifrar(clave, prod.mensajes[-1])["tipo"] == "RESTAURAR_CLIMA"
     assert ws["estado"] == central.DISPONIBLE
     assert central.procesar_peticion(peticion, prod)
 
@@ -110,8 +110,7 @@ def test_engine_aplica_parada_cifrada_sin_interrumpir_riego(monkeypatch):
     engine.procesar_orden({"ws_id": "WS-CLIMA", "tipo": "PARADA"}, "")
     assert not engine.bloqueada_clima
 
-    token = cifrar({"ws_id": "WS-CLIMA", "tipo": "PARADA"}, clave)
-    engine.procesar_orden({"ws_id": "WS-CLIMA", "data": token}, "")
+    engine.procesar_orden(cifrar(clave, "WS-CLIMA", {"ws_id": "WS-CLIMA", "tipo": "PARADA"}), "")
     lado_engine, lado_monitor = socket.socketpair()
     with lado_engine, lado_monitor:
         hilo = threading.Thread(target=engine.responder_health_check, args=(lado_engine,), daemon=True)
@@ -130,6 +129,5 @@ def test_engine_aplica_parada_cifrada_sin_interrumpir_riego(monkeypatch):
     assert engine.estado_web()["estado"] == "FUERA_SERVICIO"
     assert not engine.iniciar_riego(10, "FO1", "")
 
-    token = cifrar({"ws_id": "WS-CLIMA", "tipo": "RESTAURAR_CLIMA"}, clave)
-    engine.procesar_orden({"ws_id": "WS-CLIMA", "data": token}, "")
+    engine.procesar_orden(cifrar(clave, "WS-CLIMA", {"ws_id": "WS-CLIMA", "tipo": "RESTAURAR_CLIMA"}), "")
     assert engine.estado_web()["estado"] == "DISPONIBLE"

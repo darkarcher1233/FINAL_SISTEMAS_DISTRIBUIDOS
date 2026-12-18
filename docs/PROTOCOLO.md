@@ -1,9 +1,6 @@
-# Protocolo de mensajes: WaterManagement (Release 1)
+# Protocolo de mensajes: WaterManagement (Releases 1 y 2)
 
-> Documento **a completar por los dos** (Semana 1, tarjeta "Definir mensajes de SOCKETS + reparto de WM_WS_M").
-> Lo de abajo es una **propuesta**: cambiad lo que queráis, pero que el código y este fichero digan lo mismo.
-
-## 1. Sockets (Semana 1)
+## 1. Sockets
 
 Protocolo de clase: cabecera de longitud (`HEADER = 64` bytes, UTF-8) + mensaje con campos separados por `#`.
 Release 2: con `CENTRAL_TLS=1` (por defecto en Docker) el socket Monitor ⇄ Central va dentro de TLS
@@ -37,7 +34,7 @@ Implementación: `common/sockets_utils.py`.
 | `iniciar_servidor_engine(puerto, ws_id, ubicacion)` | `WM_WS/monitor_engine.py` | Vlad | `WM_WS_M.py` |
 | `mantener_conexion(ip, puerto, ws_id, ubicacion)` | `WM_WS/monitor_central.py` | Abde | `WM_WS_M.py` (se re-registra si Central se cae) |
 
-## 2. Kafka (Semana 2: completar entonces)
+## 2. Kafka
 
 Mensajes en JSON; todos llevan `"tipo"`. Implementación: `common/kafka_utils.py`.
 
@@ -54,7 +51,7 @@ respuesta a un riego pedido desde su menú `m` o su pantalla, que envían una `P
 **Alta de WS**: solo se autentican las WS dadas de alta en Central (menú opción 5 o panel web,
 `POST /api/estaciones`). WS1 y WS2 (escenario mínimo) vienen dadas de alta en una BD nueva.
 
-### Ejemplos de JSON (semana 2)
+### Ejemplos de JSON
 
 Topic `ordenes` (Central -> WS):
 

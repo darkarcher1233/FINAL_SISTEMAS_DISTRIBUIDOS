@@ -1,24 +1,32 @@
-# WaterManagement · Sistemas Distribuidos 26/27 · Release 1
+# WaterManagement · Sistemas Distribuidos 26/27 · Release 2 (API REST y Seguridad)
 
 Sistema distribuido que gestiona una red de **estaciones de riego** (Watering Stations, WS) de los
 parques y jardines de una ciudad. Una **Central** registra y supervisa las estaciones y autoriza los
 riegos que piden los **operarios de campo** (FO); cada estación simula el riego y manda su
 telemetría (caudal y volumen) cada segundo.
 
+La Release 2 añade **WM_Registry** (alta y baja de WS por API REST con HTTPS), **WM_W** (oficina
+meteorológica con OpenWeather), **API_Central** + **Front** (estado del sistema en el navegador) y
+seguridad: credenciales que caducan, autenticación de cada WS en Central dentro de TLS, una clave
+Fernet distinta por WS para los mensajes de Kafka, revocación de claves y auditoría.
+
 Grupo: ver `Nombres.txt` · Tareas: tablero de Trello «SD».
 
 ## Arquitectura
 
 ```
-                 ┌────────────── Cloud (AWS EC2) ──────────────┐
-                 │  WM_Central ── SQLite (volumen)   Kafka      │
-                 │   :5050 sockets  :8080 panel      :9092      │
-                 └─────▲───────────────────────────────▲────────┘
-          sockets      │ REG / VIVO / FUGA / RESUELTA  │ Kafka: peticiones · ordenes · telemetria
-     ┌─────────────────┴──────────┐             ┌──────┴──────────────┐
-     │ PC2: WM_WS (n estaciones)  │             │ PC1: WM_FO (n)      │
-     │  WM_WS_M ── sockets (HC) ── WM_WS_E ─────┤  (solo Kafka)       │
-     └────────────────────────────┘   Kafka     └─────────────────────┘
+┌──────────────────────────────── Cloud (AWS EC2) ────────────────────────────────┐
+│  WM_Central  :995 sockets TLS, :8080 panel        Kafka :993                    │
+│  WM_Registry :8443 HTTPS      API_Central :443    Front :80                     │
+│  SQLite (volumen compartido por WM_Central, WM_Registry y API_Central)          │
+└───────▲──────────────▲──────────────▲───────────────────▲──────────────▲────────┘
+        │ sockets TLS  │ HTTPS        │ Kafka (órdenes y  │ Kafka (en    │ REST
+        │ REG, VIVO,   │ alta y baja  │ telemetría        │ claro)       │ PUT /api/clima
+        │ FUGA...      │              │ cifradas por WS)  │              │
+┌───────┴──────────────┴──────────────┴───────┐   ┌───────┴──────────────┴────────┐
+│ PC 2: WM_WS (n estaciones)                  │   │ PC 1: WM_FO (n) + WM_W         │
+│   WM_WS_M ── sockets (HC 1 s) ── WM_WS_E    │   │   WM_W ── HTTPS ── OpenWeather │
+└─────────────────────────────────────────────┘   └────────────────────────────────┘
 ```
 
 | Módulo | Programa | Habla con | Para qué |
@@ -27,6 +35,10 @@ Grupo: ver `Nombres.txt` · Tareas: tablero de Trello «SD».
 | **WM_WS_M** (Monitor) | `python -m WM_WS.WM_WS_M <puerto_engine> <ip_central:puerto> <id_ws> [ubicación]` | Central y Engine (sockets) | Se autentica en Central, health check del Engine cada 1 s, avisa de fugas |
 | **WM_WS_E** (Engine) | `python -m WM_WS.WM_WS_E <broker> <ip_monitor:puerto>` | Monitor (sockets), Kafka | Riega: caudal, volumen, electroválvula; menú de la estación |
 | **WM_FO** | `python -m WM_FO.WM_FO <broker> <id_operario>` | Kafka | Pide riegos (a mano o desde fichero) y ve el resultado |
+| **WM_Registry** | `python -m WM_Registry.WM_Registry [puerto]` | Monitor (HTTPS), SQLite | Alta, consulta y baja de WS; entrega el password que caduca |
+| **API_Central** | `python -m API_Central.API_Central` | SQLite, Front, WM_W | API REST con el estado del sistema; recibe el clima; revoca claves |
+| **Front** | `npm start` en `Front/` | API_Central | Página web con estaciones, riegos, operarios, alertas y auditoría |
+| **WM_W** | `python -m WM_W.WM_W` | OpenWeather, API_Central | Consulta el clima de cada WS cada 4 s y avisa a la Central |
 
 - **Sockets** donde hace falta respuesta inmediata o detectar caídas (autenticación, salud).
 - **Kafka** donde varios productores y consumidores intercambian eventos sin conocerse.
@@ -40,12 +52,21 @@ Resumen:
 | Dónde | Fichero | Comando |
 |---|---|---|
 | EC2 (cloud) | `docker-compose.cloud.yml` | `bash deploy/deploy_ec2.sh` (preparación de AWS: [`docs/DESPLIEGUE_AWS.md`](docs/DESPLIEGUE_AWS.md)) |
-| PC2 (WS) | `docker-compose.ws.yml` | `docker compose -f docker-compose.ws.yml up -d --build` |
-| PC1 (FO y WM_W) | `docker-compose.pc1.yml` | `docker compose -f docker-compose.pc1.yml up -d --build` |
-| Más WS / FO | `nueva_ws.ps1`, `nuevo_fo.ps1` | `.\nueva_ws.ps1 WS3 "Jardín Nuevo"` · `.\nuevo_fo.ps1 FO3` |
+| PC2 (WS1–WS4) | `docker-compose.ws.yml` | `powershell -ExecutionPolicy Bypass -File .\pc_vlad.ps1` |
+| PC1 (FO1–FO4 y WM_W) | `docker-compose.pc1.yml` (incluye `docker-compose.fo.yml`) | `powershell -ExecutionPolicy Bypass -File .\pc_abuda.ps1` |
+| Más WS / FO | `nueva_ws.ps1`, `nuevo_fo.ps1` | `.\nueva_ws.ps1 WS5 "Jardín Nuevo"` · `.\nuevo_fo.ps1 FO5` |
 
-En los PCs del laboratorio, `.env` (copia de `.env.example`) con la IP de la EC2:
-`KAFKA_BROKER=<IP_EC2>:9092` y `CENTRAL=<IP_EC2>:5050`.
+En los PCs del laboratorio, `.env` (copia de `.env.example`) con la IP de la EC2. La red de la
+universidad solo deja salir a puertos conocidos, así que la EC2 publica cada servicio en uno de ellos:
+
+| Servicio | Puerto en el contenedor | Puerto publicado en la EC2 | Variable |
+|---|---|---|---|
+| Kafka (EXTERNAL) | 9092 | 993 | `KAFKA_BROKER`, `KAFKA_PORT` |
+| WM_Central, sockets (TLS) | 5050 | 995 | `CENTRAL`, `CENTRAL_PORT` |
+| API_Central | 5000 | 443 | `API_URL`, `API_PORT` |
+| Front | 3000 | 80 | `FRONT_PORT` |
+| Panel de WM_Central | 8080 | 8080 | `PANEL_PORT` |
+| WM_Registry (HTTPS) | 8443 | 8443 | `REGISTRY`, `REGISTRY_PORT` |
 
 Una sola imagen Docker (`sd-app`, del `Dockerfile`) para todos los módulos; cada contenedor solo
 cambia su comando. **CI/CD** GitHub → AWS: `.github/workflows/deploy.yml` ejecuta
@@ -60,7 +81,9 @@ cambia su comando. **CI/CD** GitHub → AWS: `.github/workflows/deploy.yml` ejec
 | Puerto de la pantalla web de Monitor / Engine / FO | `WEB_PORT` (si no, el primero libre desde 8100 / 8200 / 8300) |
 | Fichero SQLite de Central | `WATER_DB` (por defecto `water.db`; en la nube `/data/water.db` en un volumen) |
 | Carpeta del riego en curso del Engine | `DATOS_DIR` (por defecto `datos`; en Docker un volumen) |
-| IP pública y puertos de la nube | `.env` de la EC2: `PUBLIC_IP`, `KAFKA_PORT`, `CENTRAL_PORT`, `PANEL_PORT` |
+| IP pública y puertos de la nube | `.env` de la EC2: `PUBLIC_IP` y los puertos de la tabla anterior |
+| Seguridad | `CENTRAL_TLS`, `CENTRAL_ADMIN_TOKEN`, `TOKEN_CADUCIDAD_MIN`, `KAFKA_PROTOCOLO` |
+| Clave de OpenWeather | `OWM_API_KEY` (solo en el `.env` local, nunca en GitHub) |
 
 ## WM_W · Oficina meteorológica (Release 2)
 
@@ -199,20 +222,28 @@ WM_WS/                      WATERING STATION (laboratorio, PC 2)
   WM_WS_M.py                Monitor: programa principal                               (Abde)
   monitor_central.py        Monitor ⇄ Central (sockets, latido)                        (Abde)
   monitor_engine.py         Monitor ⇄ Engine (sockets + health check)                  (Vlad)
+  monitor_registry.py       Monitor ⇄ Registry (HTTPS): alta, baja, credenciales      (Vlad)
   WM_WS_E.py                Engine: riego, telemetría, menú, riego en disco           (Vlad)
 WM_FO/                      FIELD OPERATOR (laboratorio, PC 1)
   WM_FO.py                  Aplicación del operario                                   (Vlad)
   peticiones/               Ficheros de peticiones (modo fichero)
-common/                     sockets_utils.py · kafka_utils.py · web.py
+WM_Registry/WM_Registry.py  API REST HTTPS de alta y baja de WS                      (Vlad)
+API_Central/API_Central.py  API REST (Flask) con el estado del sistema                (Abde)
+Front/                      Página web (Node.js + Express)                            (Abde)
+WM_W/WM_W.py · ciudades.json Oficina meteorológica (OpenWeather)                      (Abde)
+common/                     sockets_utils · kafka_utils · web · crypto_utils (Fernet) ·
+                            audit (auditoría) · admin (token de administrador)
 ui/                         Pantallas web (HTML + comun.css / comun.js)
 prompts/                    Prompts de IA usados (obligatorio)
-docs/                       PROTOCOLO · GUIA_DESPLIEGUE · DESPLIEGUE_AWS · PRUEBAS_RESILIENCIA ·
-                            CHECKLIST_CORRECCION
+docs/                       PROTOCOLO · GUIA_DESPLIEGUE · DESPLIEGUE_AWS · PRUEBAS_RESILIENCIA
 tests/                      Tests (pytest) y herramientas de prueba
 deploy/deploy_ec2.sh        Despliegue en la EC2
-docker-compose.cloud.yml    Cloud: Kafka + WM_Central + SQLite
-docker-compose.ws.yml       PC 2: WS1 y WS2       ·  nueva_ws.ps1  para más
-docker-compose.fo.yml       PC 1: FO1 y FO2       ·  nuevo_fo.ps1  para más
+.github/workflows/deploy.yml CI/CD: GitHub → AWS (ejecuta deploy_ec2.sh por SSH)
+docker-compose.cloud.yml    Cloud: Kafka + WM_Central + WM_Registry + API_Central + Front + SQLite
+docker-compose.ws.yml       PC 2: WS1–WS4         ·  nueva_ws.ps1  para más
+docker-compose.pc1.yml      PC 1: WM_W + FO1–FO4 (incluye docker-compose.fo.yml)
+docker-compose.fo.yml       PC 1: FO1–FO4         ·  nuevo_fo.ps1  para más
+pc_vlad.ps1 · pc_abuda.ps1  Despliegue de cada PC del laboratorio con un solo comando
 docker-compose.yml          Solo desarrollo: Kafka en localhost:9092
 lanzador.py                 Solo desarrollo: arranca todo un PC desde el navegador (:8000)
 Readme.md · Nombres.txt
@@ -237,5 +268,6 @@ En modo remoto, indica la URL de API_Central en los ajustes para WM_W y el Front
 Si ejecutas el código desde otra copia del repositorio, puedes indicar tu carpeta habitual
 en `WM_CONFIG_DIR` para reutilizar su `.env`, sus credenciales, su SQLite y sus ciudades.
 
-Tests: `python -m pytest` (30 tests, sin Kafka: usan productores falsos y una BD temporal).
+Tests: `python -m pytest` (52 tests, sin Kafka: usan productores falsos y una BD temporal) y
+`npm test` en `Front/`.
 Panel sin Central ni Kafka: `python -m tests.panel_demo`.

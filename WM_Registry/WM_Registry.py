@@ -1,4 +1,4 @@
-"""EC_Registry: API REST (HTTPS) para dar de alta / baja las WS.
+"""WM_Registry: API REST (HTTPS) para dar de alta / baja las WS.
 
 Uso (desde la raíz del repo):
     python -m WM_Registry.WM_Registry [puerto]      # por defecto 8443
