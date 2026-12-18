@@ -55,6 +55,8 @@ from datetime import datetime
 from cryptography.fernet import Fernet
 
 from WM_Central.db import (
+    baja_operario,
+    baja_ws,
     comprobar_password,
     crear_tablas,
     get_alertas_clima,
@@ -212,6 +214,48 @@ def alta_ws(ws_id, ubicacion):
         set_estado(ws_id, DESCONECTADA)
         log(f"ALTA: {ws_id} dada de alta en {ubicacion}; esperando a que su Monitor se autentique", "OK")
         imprimir_tabla()
+    return None
+
+
+def eliminar_ws(ws_id, ip=None):
+    """Baja de una WS desde Central (panel o menú): se borra de la BD y deja de aparecer.
+    Si su Monitor está conectado se le cierra el socket; al reconectar recibe NO_REGISTRADA
+    y tendrá que volver a darse de alta en Registry. Devuelve None si va bien o el motivo."""
+    ws_id = ws_id.strip()
+    with ordenes_riego_lock, lock:
+        ws = estaciones.get(ws_id)
+        if ws is None and get_ws(ws_id) is None:
+            return f"{ws_id} no existe"
+        if ws is not None and ws["estado"] == REGANDO:
+            return f"{ws_id} está regando: espera a que termine o bloquéala antes"
+        conn = conexiones.pop(ws_id, None)
+        if conn is not None:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        estaciones.pop(ws_id, None)
+        _denegaciones.pop(ws_id, None)
+        baja_ws(ws_id)
+        audit("BAJA", "Central", ip, {"ws_id": ws_id})
+        log(f"BAJA: {ws_id} eliminada desde Central", "AVISO")
+        imprimir_tabla()
+    return None
+
+
+def eliminar_operario(fo_id, ip=None):
+    """Baja de un operario desde Central. Sus peticiones se denegarán (Operario no válido).
+    Devuelve None si va bien o el motivo."""
+    fo_id = fo_id.strip().lower()
+    with lock:
+        for ws_id, ws in estaciones.items():
+            if ws["estado"] == REGANDO and str(ws.get("operario") or "").lower() == fo_id:
+                return f"{fo_id.upper()} tiene un riego en curso en {ws_id}: espera a que termine"
+        if not baja_operario(fo_id):
+            return f"{fo_id.upper()} no existe"
+        presencia_fo.pop(fo_id, None)
+    audit("BAJA", "Central", ip, {"fo_id": fo_id.upper()})
+    log(f"BAJA: operario {fo_id.upper()} eliminado desde Central", "AVISO")
     return None
 
 
@@ -831,7 +875,8 @@ def consumir_peticiones(broker):
 
 def menu(broker):
     """Menú interactivo del operador de Central para gestión manual de las estaciones."""
-    ayuda = "1 iniciar  2 bloquear  3 activar  4 estado  5 alta WS  6 revocar clave  0 salir"
+    ayuda = ("1 iniciar  2 bloquear  3 activar  4 estado  5 alta WS  6 revocar clave  "
+             "7 eliminar WS  8 eliminar operario  0 salir")
     print(ayuda)
     while True:
         try:
@@ -872,6 +917,12 @@ def menu(broker):
             elif opcion in ("6", "revocar"):
                 resultado = accion_revocar_clave({"ws_id": input("ws_id: ")})
                 print("Clave revocada" if resultado["ok"] else resultado["error"])
+            elif opcion in ("7", "eliminar"):
+                ws_id = input("ws_id a eliminar: ").strip()
+                print(eliminar_ws(ws_id) or f"{ws_id} eliminada")
+            elif opcion == "8":
+                fo_id = input("operario a eliminar: ").strip()
+                print(eliminar_operario(fo_id) or f"Operario {fo_id.upper()} eliminado")
             elif opcion in ("0", "q", "salir"):
                 print("[Central] saliendo del menú")
                 break
@@ -982,6 +1033,28 @@ def accion_operario(cuerpo):
     guardar_operario(fo_id, nombre)
     log(f"Operario {fo_id.upper()} dado de alta ({nombre})", "OK")
     return {"ok": True, "mensaje": f"Operario {fo_id.upper()} dado de alta"}
+
+
+def accion_baja_ws(cuerpo):
+    """POST /api/baja-estacion: {"id"} elimina una WS."""
+    ws_id = str(cuerpo.get("id") or "").strip()
+    if not ws_id:
+        raise ValueError("Falta la estación")
+    error = eliminar_ws(ws_id)
+    if error:
+        raise ValueError(error)
+    return {"ok": True, "mensaje": f"{ws_id} eliminada"}
+
+
+def accion_baja_operario(cuerpo):
+    """POST /api/baja-operario: {"id"} elimina un operario."""
+    fo_id = str(cuerpo.get("id") or "").strip()
+    if not fo_id:
+        raise ValueError("Falta el operario")
+    error = eliminar_operario(fo_id)
+    if error:
+        raise ValueError(error)
+    return {"ok": True, "mensaje": f"Operario {fo_id.upper()} eliminado"}
 
 
 # ---------------------- Sockets con los Monitor -------------------------------
@@ -1100,7 +1173,8 @@ def main():
 
     # panel web: http://localhost:8080 (PANEL_PORT)
     iniciar_panel(estado_panel, {"orden": accion_orden, "operarios": accion_operario,
-                                 "estaciones": accion_alta_ws},
+                                 "estaciones": accion_alta_ws, "baja-estacion": accion_baja_ws,
+                                 "baja-operario": accion_baja_operario},
                   acciones_privadas={"revocar-clave": accion_revocar_clave})
 
     try:

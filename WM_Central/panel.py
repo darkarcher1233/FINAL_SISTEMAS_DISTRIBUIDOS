@@ -10,6 +10,8 @@ CÓMO FUNCIONA (servidor común en common/web.py, página en ui/panel.html)
   - POST /api/orden    -> {"accion": "regar"|"bloquear"|"activar", "ws": id o "*", "duracion": s}
   - POST /api/operarios-> {"id", "nombre"}: alta de un operario en la BD
   - POST /api/estaciones -> {"id", "ubicacion"}: alta de una WS (queda Desconectada hasta su REG)
+  - POST /api/baja-estacion -> {"id"}: elimina una WS (no si está regando)
+  - POST /api/baja-operario -> {"id"}: elimina un operario (no si tiene un riego en curso)
 
   El dict estaciones de Central se lee SOLO con su lock cogido y se devuelve una copia.
 

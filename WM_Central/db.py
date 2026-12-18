@@ -24,6 +24,11 @@ def crear_tablas():
         conn = _connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            # Los operarios de prueba solo se siembran al crear la tabla: si se eliminan desde
+            # Central, no vuelven a aparecer (crear_tablas se llama en cada consulta).
+            tabla_operarios_nueva = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'operarios'"
+            ).fetchone() is None
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS estaciones (
@@ -108,10 +113,11 @@ def crear_tablas():
                 ("fo3", "Operario 3"),
                 ("fo4", "Operario 4"),
             ]
-            conn.executemany(
-                "INSERT OR IGNORE INTO operarios(id, nombre) VALUES (?, ?)",
-                operarios,
-            )
+            if tabla_operarios_nueva:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO operarios(id, nombre) VALUES (?, ?)",
+                    operarios,
+                )
             # Las WS ya no vienen sembradas: se dan de alta solo a través de Registry.
             conn.commit()
         finally:
@@ -224,6 +230,19 @@ def guardar_operario(id_operario, nombre):
                 (id_operario.lower(), nombre),
             )
             conn.commit()
+        finally:
+            conn.close()
+
+
+def baja_operario(id_operario):
+    """Borra un operario. Devuelve True si existía."""
+    _ensure_tables()
+    with DB_LOCK:
+        conn = _connect()
+        try:
+            cur = conn.execute("DELETE FROM operarios WHERE id = ?", (id_operario.lower(),))
+            conn.commit()
+            return cur.rowcount > 0
         finally:
             conn.close()
 

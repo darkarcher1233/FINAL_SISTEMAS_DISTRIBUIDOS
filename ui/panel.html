@@ -46,6 +46,7 @@
 details.bloque summary { cursor: pointer; font-weight: 600; }
 .operarios { list-style: none; margin: 10px 0 12px; padding: 0; columns: 2; }
 .operarios li { break-inside: avoid; padding: 2px 0; }
+.operarios .eliminar { border: 0; background: none; color: var(--fuga); cursor: pointer; padding: 0 4px; font: inherit; }
 .alta { display: flex; flex-wrap: wrap; gap: 8px; }
 .alta input { flex: 1 1 8rem; padding: 7px 8px; border: 1px solid var(--linea); border-radius: 4px; }
 </style>
@@ -109,6 +110,7 @@ details.bloque summary { cursor: pointer; font-weight: 600; }
         <button class="boton" id="b-regar">Iniciar riego</button>
         <button class="boton secundario" id="b-bloquear">Bloquear</button>
         <button class="boton secundario" id="b-activar">Activar</button>
+        <button class="boton peligro" id="b-eliminar">Eliminar estación</button>
       </div>
     </section>
 
@@ -249,6 +251,8 @@ function pintarDetalle() {
     : e.estado === 'DISPONIBLE' ? '' : 'Solo se puede regar una estación disponible';
   $('#b-bloquear').disabled = e.bloqueo_manual || e.estado === 'DESCONECTADA';
   $('#b-activar').disabled = !e.bloqueo_manual || e.estado === 'DESCONECTADA';
+  $('#b-eliminar').disabled = e.estado === 'REGANDO';
+  $('#b-eliminar').title = e.estado === 'REGANDO' ? 'No se puede eliminar mientras riega' : '';
 }
 
 function fechaRegistro(valor) {
@@ -302,7 +306,8 @@ function pintar(d) {
   $('#fo-resumen').textContent = `· ${conectados.size} en línea`;
   fijarHtml($('#operarios'), d.operarios.map(o => `<li>
     <span class="punto ${conectados.has(o.id) ? 'ok' : ''}"></span><b>${esc(o.id)}</b> ${esc(o.nombre)}
-    <small class="tenue">${conectados.has(o.id) ? 'En línea' : 'Sin conexión'}</small></li>`).join(''));
+    <small class="tenue">${conectados.has(o.id) ? 'En línea' : 'Sin conexión'}</small>
+    <button class="eliminar" data-baja-fo="${esc(o.id)}" title="Eliminar ${esc(o.id)}" aria-label="Eliminar ${esc(o.id)}">✕</button></li>`).join(''));
 }
 
 const refrescar = sondear('/api/estado', pintar, 'CENTRAL');
@@ -315,6 +320,18 @@ document.querySelectorAll('[data-todas]').forEach(b => b.addEventListener('click
   const texto = {regar: 'Iniciar un riego', bloquear: 'Bloquear', activar: 'Activar'}[accion];
   if (confirm(`¿${texto} en todas las estaciones?`)) orden({accion, ws: '*', duracion: +$('#dur-todas').value});
 }));
+$('#b-eliminar').addEventListener('click', async () => {
+  if (!seleccion || !confirm(`¿Eliminar ${seleccion}? Dejará de aparecer y, para volver a usarla, tendrá que darse de alta otra vez en Registry.`)) return;
+  const r = await enviar('/api/baja-estacion', {id: seleccion});
+  if (r.ok) seleccion = null;
+  refrescar();
+});
+$('#operarios').addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-baja-fo]');
+  if (!b || !confirm(`¿Eliminar el operario ${b.dataset.bajaFo}?`)) return;
+  await enviar('/api/baja-operario', {id: b.dataset.bajaFo});
+  refrescar();
+});
 $('#form-alta-ws').addEventListener('submit', async ev => {
   ev.preventDefault();
   const r = await enviar('/api/estaciones', {id: $('#ws-alta-id').value.trim(), ubicacion: $('#ws-alta-ubic').value.trim()});
