@@ -10,6 +10,7 @@
 #   CENTRAL_PORT  puerto de sockets de Central para los Monitor  (por defecto 5050)
 #   PANEL_PORT    puerto del panel web de Central                (por defecto 8080)
 #   REGISTRY_PORT puerto HTTPS de WM_Registry para los Monitor  (por defecto 8443)
+#   KAFKA_PROTOCOLO  SSL para cifrar Kafka con los PCs del laboratorio (por defecto PLAINTEXT)
 #
 # Kafka tiene DOS "puertas" (listeners):
 #   INTERNAL  kafka:29092              -> para Central, que está en la misma red de Docker
@@ -34,7 +35,13 @@ services:
       KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 0@kafka:9093
       KAFKA_CFG_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
       KAFKA_CFG_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://${PUBLIC_IP:?Falta PUBLIC_IP en el .env}:${KAFKA_PORT:-9092}
-      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      # EXTERNAL va en claro o con SSL según KAFKA_PROTOCOLO del .env (PLAINTEXT por defecto).
+      # INTERNAL (Central, en la misma EC2) siempre en claro: no sale de la red de Docker.
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:${KAFKA_PROTOCOLO:-PLAINTEXT}
+      # SSL (solo se usa si EXTERNAL es SSL): el mismo certificado autofirmado que WM_Registry,
+      # que ya lleva la IP de la EC2. Solo cifra: no pide certificado a los clientes.
+      KAFKA_TLS_TYPE: PEM
+      KAFKA_TLS_CLIENT_AUTH: none
       KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CFG_INTER_BROKER_LISTENER_NAME: INTERNAL
       # Un solo broker: no puede haber más de 1 copia de cada dato
@@ -50,6 +57,10 @@ services:
       KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
     volumes:
       - kafka_datos:/bitnami/kafka          # topics y offsets sobreviven a reinicios
+      # Certificado para SSL (lo crea deploy/deploy_ec2.sh; no está en git)
+      - ./WM_Registry/cert.pem:/opt/bitnami/kafka/config/certs/kafka.keystore.pem:ro
+      - ./WM_Registry/key.pem:/opt/bitnami/kafka/config/certs/kafka.keystore.key:ro
+      - ./WM_Registry/cert.pem:/opt/bitnami/kafka/config/certs/kafka.truststore.pem:ro
 
   wm_central:
     build: .

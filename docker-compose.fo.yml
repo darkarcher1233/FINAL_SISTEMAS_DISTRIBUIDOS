@@ -18,6 +18,8 @@ services:
     container_name: fo1
     ports: ["8300:8300"]   # pantalla web
     command: ["python", "-m", "WM_FO.WM_FO", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "FO1"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     restart: on-failure
     stdin_open: true   # menú con input()
     tty: true
@@ -27,6 +29,8 @@ services:
     container_name: fo2
     ports: ["8301:8300"]   # pantalla web
     command: ["python", "-m", "WM_FO.WM_FO", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "FO2"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     restart: on-failure
     stdin_open: true
     tty: true
@@ -36,6 +40,8 @@ services:
     container_name: fo3
     ports: ["8302:8300"]   # pantalla web
     command: ["python", "-m", "WM_FO.WM_FO", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "FO3"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     restart: on-failure
     stdin_open: true
     tty: true
@@ -45,6 +51,8 @@ services:
     container_name: fo4
     ports: ["8303:8300"]   # pantalla web
     command: ["python", "-m", "WM_FO.WM_FO", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "FO4"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     restart: on-failure
     stdin_open: true
     tty: true

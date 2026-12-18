@@ -7,6 +7,7 @@ serializar mensajes Python en JSON y deserializarlos al leerlos desde Kafka.
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from kafka import KafkaConsumer, KafkaProducer
@@ -14,6 +15,22 @@ from kafka import KafkaConsumer, KafkaProducer
 TOPIC_PETICIONES = "peticiones"   # WM_FO      -> WM_Central
 TOPIC_ORDENES = "ordenes"         # WM_Central -> WM_WS_E y WM_FO
 TOPIC_TELEMETRIA = "telemetria"    # WM_WS_E    -> WM_Central
+
+# Kafka con SSL (extra opcional del enunciado): KAFKA_PROTOCOLO=SSL cifra la conexión con el
+# broker. El broker usa el mismo certificado autofirmado que WM_Registry (con la IP de la EC2),
+# así que el cliente solo se fía de WM_Registry/cert.pem. Sin la variable: PLAINTEXT, como antes.
+_RAIZ = os.environ.get("WM_CONFIG_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CERT_KAFKA = os.path.join(_RAIZ, "WM_Registry", "cert.pem")
+
+
+def opciones_ssl() -> dict[str, Any]:
+    """Opciones de kafka-python para conectar por SSL, o {} si KAFKA_PROTOCOLO no es SSL."""
+    if os.environ.get("KAFKA_PROTOCOLO", "").strip().upper() != "SSL":
+        return {}
+    if not os.path.isfile(CERT_KAFKA):
+        raise FileNotFoundError(f"KAFKA_PROTOCOLO=SSL pero falta el certificado {CERT_KAFKA}")
+    # ssl_check_hostname (por defecto True) comprueba que el certificado es de la IP del broker
+    return {"security_protocol": "SSL", "ssl_cafile": CERT_KAFKA}
 
 
 class _LazyKafkaProducer:
@@ -26,12 +43,14 @@ class _LazyKafkaProducer:
 
     def _get_producer(self) -> KafkaProducer:
         if self._producer is None:
-            self._producer = KafkaProducer(
-                bootstrap_servers=self._broker,
-                value_serializer=_serializar_json,
-                api_version=(2, 8, 0),
-                **self._kwargs,
-            )
+            opciones = {
+                "bootstrap_servers": self._broker,
+                "value_serializer": _serializar_json,
+                "api_version": (2, 8, 0),
+            }
+            opciones.update(opciones_ssl())
+            opciones.update(self._kwargs)
+            self._producer = KafkaProducer(**opciones)
         return self._producer
 
     def __getattr__(self, name: str):
@@ -69,6 +88,7 @@ class _LazyKafkaConsumer:
                 "auto_offset_reset": "earliest",
                 "enable_auto_commit": True,
             }
+            opciones.update(opciones_ssl())
             opciones.update(self._kwargs)
             self._consumer = KafkaConsumer(self._topic, **opciones)
         return self._consumer
@@ -138,7 +158,7 @@ def crear_topics(broker: str, topics=TOPICS) -> list[str]:
     from kafka.admin import KafkaAdminClient, NewTopic
     from kafka.errors import TopicAlreadyExistsError
 
-    admin = KafkaAdminClient(bootstrap_servers=broker, request_timeout_ms=5000)
+    admin = KafkaAdminClient(bootstrap_servers=broker, request_timeout_ms=5000, **opciones_ssl())
     try:
         existentes = set(admin.list_topics())
         faltan = [t for t in topics if t not in existentes]
@@ -156,6 +176,7 @@ def crear_topics(broker: str, topics=TOPICS) -> list[str]:
 
 __all__ = [
     "TOPICS",
+    "opciones_ssl",
     "crear_topics",
     "TOPIC_PETICIONES",
     "TOPIC_ORDENES",

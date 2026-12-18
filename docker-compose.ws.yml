@@ -36,6 +36,8 @@ services:
     container_name: ws1_e
     ports: ["8200:8200"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_E", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "ws1_m:6000"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     volumes:
       - ws1_datos:/app/datos   # riego en curso: si el Engine cae, al volver envía lo regado
     depends_on:
@@ -60,6 +62,8 @@ services:
     container_name: ws2_e
     ports: ["8201:8200"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_E", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "ws2_m:6000"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     volumes:
       - ws2_datos:/app/datos   # riego en curso: si el Engine cae, al volver envía lo regado
     depends_on:
@@ -84,6 +88,8 @@ services:
     container_name: ws3_e
     ports: ["8202:8200"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_E", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "ws3_m:6000"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     volumes:
       - ws3_datos:/app/datos   # riego en curso: si el Engine cae, al volver envía lo regado
     depends_on:
@@ -108,6 +114,8 @@ services:
     container_name: ws4_e
     ports: ["8203:8200"]   # pantalla web
     command: ["python", "-m", "WM_WS.WM_WS_E", "${KAFKA_BROKER:?Falta KAFKA_BROKER en el .env}", "ws4_m:6000"]
+    environment:
+      KAFKA_PROTOCOLO: "${KAFKA_PROTOCOLO:-PLAINTEXT}"   # SSL si Kafka de la EC2 va cifrado
     volumes:
       - ws4_datos:/app/datos   # riego en curso: si el Engine cae, al volver envía lo regado
     depends_on:

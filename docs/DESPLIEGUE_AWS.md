@@ -188,6 +188,22 @@ docker compose -f docker-compose.ws.yml up -d --build    # --build: el cert.pem 
 ```
 Comprobar en la EC2: `docker logs wm_registry` → «Registry escuchando en https://localhost:8443».
 
+### C3. (Opcional) Kafka con SSL
+
+Extra que el enunciado valora: cifrar con SSL/TLS la conexión entre los PCs del laboratorio y Kafka.
+Kafka usa el mismo certificado que WM_Registry (C2), así que no hay que crear nada nuevo. Solo cifra:
+no pide certificado a los clientes. Central sigue en claro porque está en la misma EC2 (`kafka:29092`).
+
+1. En el `.env` de la EC2 y en el de los dos PCs del laboratorio: `KAFKA_PROTOCOLO=SSL`.
+2. En la EC2, volver a ejecutar `bash deploy/deploy_ec2.sh`.
+3. Copiar `WM_Registry/cert.pem` también al PC 1 (el de los FO), igual que en C2, y en los dos PCs
+   volver a hacer `docker compose ... up -d --build`.
+
+Comprobar: `docker logs kafka | grep -i ssl` en la EC2 y `python -m tests.ver_telemetria <IP_EC2>:993`
+desde un PC con `KAFKA_PROTOCOLO=SSL` (en PowerShell: `$env:KAFKA_PROTOCOLO="SSL"`). Si se usa
+`lanzador.py` en modo remoto en vez de Docker, poner esa misma variable antes de `py lanzador.py`.
+Para volver a Kafka sin cifrar: `KAFKA_PROTOCOLO=PLAINTEXT` en los tres sitios y repetir los pasos.
+
 ---
 
 ## D. Comprobar desde un PC del laboratorio
