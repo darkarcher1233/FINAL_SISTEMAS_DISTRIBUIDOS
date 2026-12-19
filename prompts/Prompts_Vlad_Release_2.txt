@@ -1,0 +1,142 @@
+PROMPTS DE VLADIMIR · WaterManagement Release 2 (Sistemas Distribuidos 26/27)
+La mayoría de los prompts los escribí en ruso; para esta entrega le pedí a la IA que tradujera al español estos prompts concretos.
+
+---------------------------------------------------------------------
+FASE 1 · WM_REGISTRY: API REST CON HTTPS + BD
+---------------------------------------------------------------------
+
+[01] Tengo que preparar WM_Registry para Release 2. Explícame cómo diseñar
+     el alta POST /ws, la baja DELETE /ws/{id} y la consulta GET /ws/{id},
+     usando Flask y SQLite.
+
+[02] Quiero generar un certificado autofirmado para HTTPS. ¿Qué diferencia
+     hay entre CN y SAN, y por qué el certificado tiene que incluir la IP
+     pública de la EC2?
+
+[03] En el alta debo crear una password aleatoria, guardar solo su hash con
+     salt y devolver la password en claro una única vez. ¿Cómo lo implemento
+     con seguridad y cómo compruebo que no se repite?
+
+[04] La base de datos necesita columnas para password_hash, clave_sim,
+     autenticada y alerta_clima, además de una tabla de auditoría. Ayúdame a
+     preparar una migración compatible con SQLite sin perder las WS.
+
+---------------------------------------------------------------------
+FASE 2 · CENTRAL: AUTENTICACIÓN Y CLAVE SIMÉTRICA POR WS
+---------------------------------------------------------------------
+
+[05] REG ahora lleva id y password. Central debe comparar contra el hash del
+     Registry y devolver ERROR#NO_REGISTRADA o ERROR#CREDENCIALES cuando
+     corresponda. Explícame el flujo antes de implementarlo.
+
+[06] Si las credenciales son correctas, Central genera Fernet.generate_key(),
+     la guarda en ws.clave_sim y devuelve OK#clave al Monitor. ¿Cómo evito
+     mezclar la clave de una WS con la de otra?
+
+[07] El Monitor tiene que pasar la clave al Engine por un socket local.
+     Propón un formato sencillo y una prueba que confirme que la clave no se
+     imprime en consola.
+
+[08] Ya no quiero WS1 y WS2 fijas en db.py: ahora entran por Registry. ¿Qué
+     partes del código debo revisar para que el alta y la autenticación sigan
+     funcionando con cualquier ws_id?
+
+---------------------------------------------------------------------
+FASE 3 · REGISTRO DEL MONITOR POR HTTPS
+---------------------------------------------------------------------
+
+[09] Añade una opción al menú de WM_WS_M para registrarse o darse de baja en
+     Registry mediante HTTPS. Quiero que el flujo sea comprensible y que los
+     errores de red se muestren al operador.
+
+[10] La petición usa requests.post("https://IP:5001/ws", json={...},
+     verify="cert.pem"). ¿Por qué no debemos usar verify=False y cómo
+     guardo las credenciales en credenciales_WS1.json sin subirlas a Git?
+
+[11] ¿Cómo puedo comprobar con Wireshark que la password no viaja en claro,
+     y qué parte del tráfico seguirá siendo visible aunque use HTTPS?
+
+---------------------------------------------------------------------
+FASE 4 · CIFRADO SIMÉTRICO DE ENGINE ↔ CENTRAL
+---------------------------------------------------------------------
+
+[12] Implementa en common/crypto_utils.py funciones cifrar(clave, dict) y
+     descifrar(clave, token) usando Fernet. Explícame qué garantizan AES-128-CBC
+     y HMAC-SHA256 en este caso.
+
+[13] Hay que cifrar lo que viaja por Kafka: telemetría, órdenes y peticiones
+     de las WS. También deben cifrarse por socket los mensajes VIVO, FUGA y
+     RESUELTA. ¿Qué formato de sobre usarías?
+
+[14] El sobre debe ser {"ws_id": "WS1", "data": "<token>"}. Central tiene
+     que buscar la clave de ws_id y descartar con auditoría un InvalidToken.
+     Guíame con las validaciones y los casos de error.
+
+[15] El enunciado dice que FO no se cifra. Revisa el flujo y dime exactamente
+     qué mensajes pasan por Engine/Central y cuáles quedan fuera.
+
+[16] Prepara una demo con el sistema real y Kafka para verificar que un
+     kafka-console-consumer ya no puede leer los mensajes en claro.
+
+---------------------------------------------------------------------
+FASE 5 · REVOCACIÓN Y REAUTENTICACIÓN
+---------------------------------------------------------------------
+
+[17] Necesito una función revoke_clave(ws_id) en Central: debe borrar
+     ws.clave_sim, poner la WS en FUERA DE SERVICIO y rechazar sus mensajes.
+     ¿Qué transición de estado debería quedar registrada?
+
+[18] La revocación se dispara desde DELETE /api/ws/{id}/clave y desde un
+     botón del Front. Ayúdame a definir la respuesta del endpoint y a evitar
+     que se revoque una WS inexistente.
+
+[19] En el Monitor quiero una opción «Reautenticarse» que haga REG otra vez,
+     reciba una clave nueva y se la pase al Engine. ¿Cómo pruebo el ciclo
+     revocar → no regar → reautenticar → volver a funcionar?
+
+---------------------------------------------------------------------
+FASE 6 · AUDITORÍA ESTRUCTURADA
+---------------------------------------------------------------------
+
+[20] Crea common/audit.py con audit(action, quien, ip, params). Necesito una
+     línea JSON en auditoria.log y la misma información en la tabla de BD.
+
+[21] Los campos deben ser fecha_hora ISO, quien, ip, accion y params o
+     descripcion. ¿Cómo mantengo el mismo formato para WS1, FO2, WM_W y
+     Central?
+
+[22] Define eventos para AUTH_OK, AUTH_KO, REGISTRO, BAJA, FUGA, RESUELTA,
+     CAMBIO_ESTADO, CLAVE_REVOCADA, MSG_DESCIFRADO_KO, ALERTA_CLIMA,
+     ALERTA_CANCELADA y ERROR.
+
+[23] La IP de la WS sale del socket. Kafka no da la IP del FO, así que el FO
+     debe mandarla dentro del mensaje. Ayúdame a hacer ese cambio pequeño sin
+     romper el formato de las órdenes.
+
+---------------------------------------------------------------------
+FASE 7 · COMPOSE CLOUD, WS Y ENTREGA
+---------------------------------------------------------------------
+
+[24] Diseña docker-compose.cloud.yml con Kafka, WM_Central, API_Central,
+     WM_Registry y Front compartiendo el mismo volumen SQLite.
+
+[25] El Security Group debe abrir 5000, 5001 y 3000. ¿Qué servicio escucha
+     en cada puerto y cómo compruebo desde fuera de la EC2 que solo están
+     expuestos los necesarios?
+
+[26] El cert.pem del Registry se genera usando la IP pública de la EC2 en
+     SAN. ¿Qué archivo debo copiar a los PCs de las WS y por qué nunca debo
+     copiar key.pem?
+
+[27] Actualiza deploy_ec2.sh y comprueba si t3.small aguanta el compose. Si
+     falta memoria, ¿cómo justificaríamos subir a t3.medium?
+
+[28] En docker-compose.ws.yml los monitores necesitan stdin_open para el
+     menú de registro. Explícame el efecto de stdin_open y tty y cuándo no
+     conviene usarlos.
+
+[29] Hazme una checklist final de Release 2: Registry, autenticación,
+     cifrado, revocación, auditoría, Compose cloud y prueba de reautenticación.
+
+---------------------------------------------------------------------
+=====================================================================

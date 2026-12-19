@@ -1,0 +1,265 @@
+PROMPTS DE ABDE · WaterManagement Release 2 (Sistemas Distribuidos 26/27)
+Herramientas: Codex (del 2 al 16 de diciembre) y Claude (del 16 al 18 de diciembre).
+Prompts copiados de los historiales de ambas herramientas, en orden. Las capturas de pantalla y las
+salidas de terminal que pegaba van resumidas entre corchetes, y he quitado los mensajes que no tenían
+que ver con la práctica (rutas del propio chat, mensajes repetidos).
+
+=====================================================================
+CODEX
+=====================================================================
+
+#
+Lee los enunciados de nuestra práctica, terminamos la primera parte de la práctica (primer enunciado), ahora estamos trabajando en la release 2. Lee ambos enunciados, así como los links de trello de la primera parte (ya no se usará): https://trello.com/b/Gs3xwEPu/sd . Como de la release 2 (la que usarás y tendrás que hacer las tareas de Abde que te diga): https://trello.com/b/C5cikd4u/sd-release-2-seguridad-api-rest, el proyecto está en C:\Users\USUARIO\source\repos\FINAL_SISTEMAS_DISTRIBUIDOS el github es https://github.com/darkarcher1233/FINAL_SISTEMAS_DISTRIBUIDOS . Una vez hagas esto termina la tarea de trello(segundo link de trello): "[ABDE] OpenWeather API key + WM_W básico", ya añadí la API en el .env . Además, no toques nada de documentos de Prompts IA, eso ya lo añadiré manualmente en el futuro
+[adjuntos: los dos enunciados en PDF]
+
+#
+dame un nombre de commit
+
+#
+actualmente puedes hacer la tarea "[ABDE] API_Central (Flask): endpoints GET + PUT clima"? o hace falta dependencia de tarea anterior?
+
+#
+has la tarea
+
+#
+has un commit y un push. Nada de coauthor
+
+#
+Puedes hacer esta tarea? o hay dependencias? [ABDE] WM_W → API_Central: notificar alerta y cancelación
+
+#
+Ok hazlo
+
+#
+has un commit muy informativo y has push
+
+#
+dime todo lo que hicimos en estos 3 ultimos commits
+
+#
+Quiero que se vea reflejado en las páginas web, programa estas características en el apartado gráfico.
+
+#
+como veo los nuevos cambios en la página web, ejecutar código
+
+#
+ejecutar con docker compose up e instalar requisitos
+
+#
+como ejecutar todo en local sin problemas
+
+#
+como ejecutar central en local
+
+#
+quiero ejecutar lanzador.py con central en local. como lo hago?
+
+#
+docker desktop está asi todo el rato
+[captura de Docker Desktop]
+
+#
+[pego la salida de "docker compose ps" con el contenedor de Kafka levantado y una captura]
+
+#
+dime lo que hiciste para solucionarlo y comando usado
+
+#
+las estaciones y los operarios me salen sin conexion a Central, además, si es que la hay, como accedo a la página de WM_W ?
+
+#
+la temperatura, clima y alertas no las veo reflejadas gráficamente en las estaciones
+
+#
+has git pull soluciona el merge si hace falta commitear commitea y luego has push
+
+#
+todavía no hagas nada, puedes hacer actualmente esta tarea? https://trello.com/c/Bsss0nEH/14-abde-central-reacciona-a-la-alerta-de-clima-parada-→-fuera-de-servicio-→-restaurar
+
+#
+Relee el enunciado de la práctica (adjuntado en el primer mensaje de este chat) y has la tarea https://trello.com/c/Bsss0nEH/14-abde-central-reacciona-a-la-alerta-de-clima-parada-→-fuera-de-servicio-→-restaurar
+
+#
+por qué ahora me pide la cuenta de github? quisiste hacer pull o algo? que estuve fuera del ordenador un momento
+
+#
+gracias crack, has tests básicos para probar el correcto funcionamiento de la tarea, si no los has hecho, si ya los hiciste respondeme con "Hecho"
+
+#
+propon un nombre de commit para esta tarea, algo simple pero que se explique muy bien
+
+#
+por qué en el panel de central las estaciones me aparecen desconectadas pero en la página de las estaciones están disponible pero sin conexión a central?
+[dos capturas: panel de Central y pantalla de una estación]
+
+#
+como lo hago
+
+#
+estp es necesario?
+openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 365 -keyout .\WM_Registry\key.pem -out .\WM_Registry\cert.pem -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+
+#
+dame un listado de las páginas(puertos) de cada elemento
+
+#
+no me deja entrar a http://localhost:8400/
+
+#
+tampoco me deja entrar a estos:
+[captura con las direcciones que no cargaban]
+
+#
+dime lo que hicimos en la última tarea de trello, no navegues por la web, solo dime lo que hicimos
+
+#
+Has esta tarea: https://trello.com/c/HjNhFOLj/15-abde-wmw-menú-para-cambiar-ciudades-en-caliente
+
+#
+donde puedo cambiar la ciudad?
+
+#
+que se pueda hacer desde la página web
+
+#
+Relee el enunciado de la práctica y todas las tareas de trello, y, si es que no hay dependencias que hagan falta, has estas 2 tareas: https://trello.com/c/rdJKFGwY/16-abde-front-web-nodejs-express-consumiendo-apicentral y https://trello.com/c/DTffNA9v/17-abde-dockerfiles-de-apicentral-front-y-wmw-compose-del-pc-1-fo-wmw
+
+#
+pues programa/soluciona las dependencias, has un commit, y luego has las dos tareas
+
+#
+como cambiar la ciudad de una estacion desde la página web?
+
+#
+por qué no puedo acceder a WM_W en el puerto 8400 al ejecutar lanzador.py con docker abierto y darle a arracnar con kafka y arrancar todo?
+[captura del lanzador]
+
+#
+pero no quiero que arranquen por separado
+
+#
+Comitea el ultimo cambio. Y una cosa, por qué en Main los cambios que hicimos en los últimos mensajes no me sale nada ni al hacer git status y ni me salen commits recientes en git log?
+
+#
+commitea lo que haya por commitear en main, luego has merge de las 2 ramas, luego elimina la rama que te creaste y luego sube los cambios a github
+
+#
+el puerto 5000 no tiene una pagina html?
+[captura de http://localhost:5000]
+
+#
+Añade el Front del puerto 3000 a «Arrancar todo» de lanzador.py, para que se inicie con el resto y no tenga que arrancarlo por separado.
+
+#
+dame un buen nombre de commit
+
+#
+más simple, nada de feat(bullshit)
+
+#
+este está bien? git commit -m "Arrancar Node con el resto en lanzador.py"
+
+=====================================================================
+CLAUDE
+=====================================================================
+
+#
+Quiero traspasar mi proyecto de una práctica de la asignatura SISTEMAS DISTRIBUIDOS de codex a claude, hay alguna forma de pasarte el chat entero de codex y que lo puedas ver, incluidos archivos e imagenes? Además como te doy permiso a navegar en la red sin restricciones e instalar las extensiones que necesites
+
+#
+[le paso la ruta del chat de Codex y la del proyecto]
+
+#
+accede a ese PATH y busca el chat, es importante porque ahí tienes los enunciados de la práctica, instrucciones básicas a seguir, link trello, etc..
+
+#
+a que te refieres con La API key de OpenWeather quedó en el historial de git. Codex lo avisó el 2/12. Si no la habéis cambiado, conviene hacerlo.
+
+#
+que es el cambio que tengo sin commitear?
+
+#
+ejecutar con docker compose y lanzador.py
+
+#
+por qué me fallo el comando en powershell? o tendría que haber reiniciado?
+[pego la salida de PowerShell: npm bloqueado por la directiva de ejecución de scripts]
+
+#
+esta tarea es realmente opcional (relee el enunciado)? https://trello.com/c/1suNGF99/22-opcional-extras-si-sobra-tiempo-kafka-ssl-certificado-por-ws
+
+#
+Has esta tarea, hazlo fácil y simple. No compliques cosas ni que sean muy complejas
+
+#
+pero es solo para los PC de laboratorio?
+
+#
+hago el push o debería hacer algo más?
+[captura de la prueba local de Kafka con SSL]
+
+#
+vale, pues hago push y ya lo pruebo en la PC de laboratorio
+
+#
+tocaste todos estos archivos?
+[captura de git status]
+
+#
+un nombre de commit simple rey
+
+#
+soluciona el problema al tratar de hacer git pull antes del git push
+
+#
+[dos capturas de Vim abierto por el merge]
+
+#
+explicame lo que hicimos en el commit de ssl
+
+#
+vlad acaba de subir un .ps1 para desplegar directamente en los pcs de laboratorio. Como ejecuto pc_abuda.ps1?
+
+#
+en la página web no puedo eliminar operarios?
+
+#
+bro, ahora estamos desplegando desde AWS. [captura del final de pc_abuda.ps1]
+
+#
+has que desde central (tanto localmente como si desplegamos central en AWS) se pueda tanto eliminar operarios como estaciones, y que al eliminarlos dejen de aparecer en el slide
+[captura de la barra lateral del panel de Central]
+
+#
+como abrir la página del departamento climático al desplegar con AWS?
+
+#
+estamos desplegando, por qué departamento climatico le salen las estaciones sin lectura y cambiar las ciudades a una con alerta no crea alertas y se puede seguir regando? En local funciona, pero tengo problema cuando desplegamos en AWS, no se si porque cometí un error o algo está mal?
+
+#
+como elimino un operario desde la página?
+
+#
+por qué al añadir estaciones nacen desconectadas?
+
+#
+sacame de los puertos que este equipo está ocupando (FO)
+
+#
+La memoria que tenemos, si es que puedes ejecuta lo necesario y haz las capturas que faltan
+
+#
+el enunciado pone que la memoria debe tener el nombre del profesor?
+
+#
+Por ahora no hagas lo anterior que te pedí, y necesito que edites el archivo en google docs, completa el índice y que sea un índice funcional, que al clickear me lleve a la sección
+[captura del esquema de secciones del documento]
+
+#
+al entregar le comento al profe la API key de OpenWeather?
+
+#
+me refiero en el comentario de la entrega, no el zip de la entrega, la puede necesitar para revisar el código?
+
+#
+los prompts de la primera release de la práctica debemos dejarlos o los quitamos?
